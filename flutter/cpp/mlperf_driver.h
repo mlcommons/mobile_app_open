@@ -57,6 +57,10 @@ class MlperfDriver : public ::mlperf::SystemUnderTest {
   // Flush the staged queries immediately.
   void FlushQueries() override { backend_->FlushQueries(); }
 
+  // Releases the backend and its loaded models before post-run accuracy
+  // evaluation so large scoring models (e.g. CLIP) do not overlap in RAM.
+  void ReleaseBackend() { backend_.reset(); }
+
   bool HasAccuracy() { return dataset_->HasAccuracy(); }
 
   // Asks the dataset to calculate the accuracy.

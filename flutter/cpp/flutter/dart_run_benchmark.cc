@@ -167,6 +167,8 @@ struct dart_ffi_run_benchmark_out* dart_ffi_run_benchmark(
 
   out->duration = std::chrono::duration<float>{end - start}.count();
 
+  driver.ReleaseBackend();
+
   if (driver.HasAccuracy()) {
     out->accuracy1 = new dart_ffi_run_benchmark_out_accuracy;
     out->accuracy1->normalized = driver.ComputeAccuracy();

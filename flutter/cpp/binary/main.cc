@@ -476,6 +476,7 @@ int Main(int argc, char *argv[]) {
                        max_duration_ms / 1000.0,
                        single_stream_expected_latency_ns, output_dir,
                        (benchmark_id.rfind("llm", 0) == 0));
+  driver.ReleaseBackend();
   LOG(INFO) << "Accuracy: " << driver.ComputeAccuracyString();
   return 0;
 }

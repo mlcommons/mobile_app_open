@@ -78,8 +78,11 @@ class CocoGen : public Dataset {
   // Loaded samples in RAM.
   std::vector<std::unique_ptr<CaptionRecord>> samples_;
 
-  // CLIP score calculation
-  CLIPScorePredictor score_predictor_;
+  // CLIP score calculation (loaded lazily in ComputeAccuracy so it does not
+  // overlap in RAM with the diffusion models).
+  std::string clip_model_path_;
+  bool has_cached_accuracy_ = false;
+  float cached_accuracy_ = -1.0f;
   std::set<int> sample_ids_;
   bool isModelFound;
   std::string raw_output_dir_;
