@@ -48,13 +48,15 @@ CocoGen::CocoGen(Backend* backend, const std::string& input_tfrecord,
     : Dataset(backend),
       sample_reader_(input_tfrecord),
       samples_(sample_reader_.Size()),
-      score_predictor_(input_clip_model) {
+      clip_model_path_(input_clip_model) {
   if (input_format_.size() != 1 || output_format_.size() != 1) {
     LOG(FATAL) << "Coco_gen only supports 1 input and 1 output";
     return;
   }
 
-  isModelFound = score_predictor_.getCanPredict();
+  std::error_code clip_ec;
+  isModelFound = !clip_model_path_.empty() &&
+                 std::filesystem::exists(clip_model_path_, clip_ec) && !clip_ec;
 
   raw_output_dir_ = output_dir + "/cocogen_outputs";
   std::error_code ec;
@@ -129,6 +131,16 @@ std::vector<uint8_t> CocoGen::ProcessOutput(const int sample_idx,
 bool CocoGen::HasAccuracy() { return isModelFound; }
 
 float CocoGen::ComputeAccuracy() {
+  if (has_cached_accuracy_) {
+    return cached_accuracy_;
+  }
+  if (!isModelFound || sample_ids_.empty()) {
+    return -1.0f;
+  }
+  CLIPScorePredictor score_predictor(clip_model_path_);
+  if (!score_predictor.getCanPredict()) {
+    return -1.0f;
+  }
   float total_score = 0.0f;
   float total_samples = static_cast<float>(sample_ids_.size());
   for (int sample_idx : sample_ids_) {
@@ -142,13 +154,15 @@ float CocoGen::ComputeAccuracy() {
       pixel_values[i] = static_cast<float>((output_pixels[i] / 128.0) - 1.0);
     }
     float score =
-        score_predictor_.predict(attention_mask, input_ids, pixel_values);
+        score_predictor.predict(attention_mask, input_ids, pixel_values);
     LOG(INFO) << "sample_idx: " << sample_idx << " caption_id: " << caption_id
               << " caption_text: " << caption_text << " score: " << score;
     total_score += score;
   }
   float avg_score = total_score / total_samples;
-  return avg_score / 100;
+  cached_accuracy_ = avg_score / 100;
+  has_cached_accuracy_ = true;
+  return cached_accuracy_;
 }
 
 std::string CocoGen::ComputeAccuracyString() {
