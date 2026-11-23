@@ -65,10 +65,10 @@ cc_library(
         "//flutter/cpp:mlperf_driver",
         "//flutter/cpp:utils",
         "//flutter/cpp/backends:external",
+        "//third_party/tflite_evaluation_stages:image_preprocessing_stage",
         "@litert//tflite/kernels:kernel_util",
         "@litert//tflite/tools/evaluation:utils",
         "@litert//tflite/tools/evaluation/proto:evaluation_stages_cc_proto",
-        "@litert//tflite/tools/evaluation/stages:image_preprocessing_stage",
     ],
 )
 
@@ -95,12 +95,12 @@ cc_library(
         "//flutter/cpp:mlperf_driver",
         "//flutter/cpp:utils",
         "//flutter/cpp/backends:external",
+        "//third_party/tflite_evaluation_stages:image_preprocessing_stage",
+        "//third_party/tflite_evaluation_stages:object_detection_average_precision_stage",
         "@com_google_absl//absl/container:flat_hash_map",
         "@com_google_protobuf//:protobuf",
         "@litert//tflite/tools/evaluation:utils",
         "@litert//tflite/tools/evaluation/proto:evaluation_stages_cc_proto",
-        "@litert//tflite/tools/evaluation/stages:image_preprocessing_stage",
-        "@litert//tflite/tools/evaluation/stages:object_detection_average_precision_stage",
     ],
 )
 
@@ -148,10 +148,10 @@ cc_library(
         "//flutter/cpp:mlperf_driver",
         "//flutter/cpp:utils",
         "//flutter/cpp/backends:external",
+        "//third_party/tflite_evaluation_stages:image_preprocessing_stage",
         "@litert//tflite/kernels:kernel_util",
         "@litert//tflite/tools/evaluation:utils",
         "@litert//tflite/tools/evaluation/proto:evaluation_stages_cc_proto",
-        "@litert//tflite/tools/evaluation/stages:image_preprocessing_stage",
     ],
 )
 
@@ -167,10 +167,10 @@ cc_library(
         "//flutter/cpp:mlperf_driver",
         "//flutter/cpp:utils",
         "//flutter/cpp/backends:external",
+        "//third_party/tflite_evaluation_stages:image_preprocessing_stage",
         "@litert//tflite/kernels:kernel_util",
         "@litert//tflite/tools/evaluation:utils",
         "@litert//tflite/tools/evaluation/proto:evaluation_stages_cc_proto",
-        "@litert//tflite/tools/evaluation/stages:image_preprocessing_stage",
     ],
 )
 
@@ -199,12 +199,12 @@ cc_library(
         "//flutter/cpp/backends:external",
         "//flutter/cpp/datasets/coco_gen_utils",
         "//flutter/cpp/datasets/squad_utils",
+        "//third_party/tflite_evaluation_stages:image_preprocessing_stage",
+        "//third_party/tflite_evaluation_stages:object_detection_average_precision_stage",
         "@com_google_absl//absl/container:flat_hash_map",
         "@com_google_protobuf//:protobuf",
         "@litert//tflite/tools/evaluation:utils",
         "@litert//tflite/tools/evaluation/proto:evaluation_stages_cc_proto",
-        "@litert//tflite/tools/evaluation/stages:image_preprocessing_stage",
-        "@litert//tflite/tools/evaluation/stages:object_detection_average_precision_stage",
     ],
 )
 

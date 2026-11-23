@@ -1,15 +1,39 @@
-diff --git a/ml_drift_delegate/tflite/convert/BUILD b/ml_drift_delegate/tflite/convert/BUILD
---- a/ml_drift_delegate/tflite/convert/BUILD
-+++ b/ml_drift_delegate/tflite/convert/BUILD
-@@ -543,7 +543,7 @@
-         "//tflite/core/c:private_common",
-         "//tflite/kernels:kernel_util",
-         "@com_google_absl//absl/container:flat_hash_map",
--        "@flatbuffers//include/flatbuffers:flexbuffers",
-+        "@flatbuffers",
-         "@ml_drift//ml_drift/common:ir_model",
-         "@ml_drift//ml_drift/common:operations",
+diff --git a/ml_drift_delegate/delegate/composite/BUILD b/ml_drift_delegate/delegate/composite/BUILD
+--- a/ml_drift_delegate/delegate/composite/BUILD
++++ b/ml_drift_delegate/delegate/composite/BUILD
+@@ -149,7 +149,7 @@
+         "@ml_drift//ml_drift/common/kernels:conv_wave_matrix",
+         "@ml_drift//ml_drift/common/kernels:conv_wave_memory",
+         "@ml_drift//ml_drift/common/kernels:fully_connected",
+-        "@ml_drift//ml_drift/common/kernels/google/custom:experts_remap",
++        "@ml_drift//ml_drift/common/kernels/special:experts_remap",
+         "@ml_drift//ml_drift/common/task:gpu_operation",
+         "@ml_drift//ml_drift/common/task:tensor_desc",
      ],
+diff --git a/ml_drift_delegate/delegate/composite/experts_remap_builder.cc b/ml_drift_delegate/delegate/composite/experts_remap_builder.cc
+--- a/ml_drift_delegate/delegate/composite/experts_remap_builder.cc
++++ b/ml_drift_delegate/delegate/composite/experts_remap_builder.cc
+@@ -30,7 +30,7 @@
+ #include "ml_drift/common/kernels/conv_wave_matrix.h"  // from @ml_drift
+ #include "ml_drift/common/kernels/conv_wave_memory.h"  // from @ml_drift
+ #include "ml_drift/common/kernels/fully_connected.h"  // from @ml_drift
+-#include "ml_drift/common/kernels/google/custom/experts_remap.h"  // from @ml_drift
++#include "ml_drift/common/kernels/special/experts_remap.h"  // from @ml_drift
+ #include "ml_drift/common/operations.h"  // from @ml_drift
+ #include "ml_drift/common/precision.h"  // from @ml_drift
+ #include "ml_drift/common/shape.h"  // from @ml_drift
+diff --git a/ml_drift_delegate/delegate/serialization_weight_cache/BUILD b/ml_drift_delegate/delegate/serialization_weight_cache/BUILD
+--- a/ml_drift_delegate/delegate/serialization_weight_cache/BUILD
++++ b/ml_drift_delegate/delegate/serialization_weight_cache/BUILD
+@@ -15,7 +15,7 @@
+ load("@flatbuffers//:build_defs.bzl", "flatbuffer_cc_library")
+ load("@rules_cc//cc:cc_library.bzl", "cc_library")
+ load("@rules_cc//cc:cc_test.bzl", "cc_test")
+-load("@rules_python//python:py_binary.bzl", "py_binary")
++load("@xla//third_party/rules_python/python:py_binary.bzl", "py_binary")
+
+ # copybara:uncomment package(default_applicable_licenses = ["//third_party/odml:license"])
+
 diff --git a/ml_drift_delegate/tflite/support/support.cc b/ml_drift_delegate/tflite/support/support.cc
 --- a/ml_drift_delegate/tflite/support/support.cc
 +++ b/ml_drift_delegate/tflite/support/support.cc

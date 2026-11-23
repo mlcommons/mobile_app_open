@@ -147,23 +147,17 @@ http_archive(
     name = "litert",
     patch_args = ["-p1"],
     patches = [
-        # Add patches for adding png in tflite evaluation code
-        # Channel detection and the unsigned-char decode buffer, formerly
-        # png-with-number-of-channels-detected.patch and use_unsigned_char.patch,
-        # are folded into this one.
-        "//:flutter/third_party/enable-png-in-tensorflow-lite-tools-evaluation.patch",
-        # Fix tensorflow not being able to read image files on Windows
-        "//:flutter/third_party/tensorflow-fix-file-opening-mode-for-Windows.patch",
         "//:patches/litert_logistic_fp16_msvc.patch",
         "//:patches/litert-internal-visibility.diff",
         # Fix for LiteRT crashing on close when using OpenCL accelerator
         "//:patches/custom_buffer_teardown.patch",
         "//:patches/litert_ml_drift_oss_build.patch",
+        "//:patches/litert_eigen_ios.patch",
     ],
-    sha256 = "6d2ce16738199adc5a3cdde76c3c6a6dac636d3b52a1d7790ea524fb0d59f7fc",
-    strip_prefix = "LiteRT-2.2.0",
+    sha256 = "df96798c30ada6f27b357b19601b345db5c3c5c331e73d8520c0ccafb2e94def",
+    strip_prefix = "LiteRT-2.3.2",
     urls = [
-        "https://github.com/google-ai-edge/LiteRT/archive/v2.2.0.tar.gz",
+        "https://github.com/google-ai-edge/LiteRT/archive/v2.3.2.tar.gz",
     ],
 )
 
@@ -171,10 +165,10 @@ http_archive(
     name = "ml_drift",
     patch_args = ["-p1"],
     patches = ["//:patches/ml_drift_oss_build.patch"],
-    sha256 = "c0a6a635c1089868af47da05ba84eecd48a669bbba27dbbf8d27611bddbcd639",
-    strip_prefix = "ml-drift-697f6de5b82c8976136505eca30f79337d9d5dd9",
+    sha256 = "f859f308c137cca30401d17647e2b801cec89063495fb4701d89a1d388f1a2b4",
+    strip_prefix = "ml-drift-615fe9213315590e871e8474d7565d6a9c20a8e3",
     urls = [
-        "https://github.com/google-ai-edge/ml-drift/archive/697f6de5b82c8976136505eca30f79337d9d5dd9.tar.gz",
+        "https://github.com/google-ai-edge/ml-drift/archive/615fe9213315590e871e8474d7565d6a9c20a8e3.tar.gz",
     ],
 )
 
@@ -188,19 +182,18 @@ tensorflow_source_repo(
         "//third_party:fix_tensorflow.py",
     ],
     patches = [
-        "//:flutter/third_party/tf-eigen.patch",
-        "//patches:tf_coreml_repeatedfield_resize.patch",
         "//patches:tf_logistic_fp16_msvc.patch",
         "//patches:tf_nnapi_no_mmap_sharing.patch",
         "//patches:tf_portable_no_onednn_env_vars.patch",
+        "//patches:tf_no_cc_compatibility_proxy.patch",
     ] + PATCH_FILE,
     # The commit LiteRT 2.2.0 pins. LiteRT's GPU delegate needs
     # @com_google_absl//absl/status:status_macros, which only exists in the
     # Abseil this TensorFlow's XLA brings in, so the two move together.
-    sha256 = "c3c552414ab2e59e72511a21c1df566346a7c8f160909325edec6d1ff403d69d",
-    strip_prefix = "tensorflow-bcdab1a62e138c8f8784a7477c0be8af6dd0bd0a",
+    sha256 = "7bf06cfd5ff9b462b1b25ca4dc3613fa5e3847fd8e291ff0a8de2ca5a812590a",
+    strip_prefix = "tensorflow-5c0b7a5946f0f485e3a532b2a00e03f42a6e14c1",
     urls = [
-        "https://github.com/tensorflow/tensorflow/archive/bcdab1a62e138c8f8784a7477c0be8af6dd0bd0a.tar.gz",
+        "https://github.com/tensorflow/tensorflow/archive/5c0b7a5946f0f485e3a532b2a00e03f42a6e14c1.tar.gz",
     ],
 )
 
@@ -231,10 +224,10 @@ http_archive(
 # Required by LiteRT's rules_ml_toolchain for GPU/CC toolchain configuration.
 http_archive(
     name = "rules_ml_toolchain",
-    sha256 = "0b42f693a60c6050d87db1e0a0eaeb84ab3f54191fce094d86334faedc807da0",
-    strip_prefix = "rules_ml_toolchain-398d613aea7a4c294da49b79a6d6f3f8732bd84c",
+    sha256 = "3b05687842427041c65d1bc2f4aeda3a3079557120f5be8c34690087a88c5de5",
+    strip_prefix = "rules_ml_toolchain-2eddbc595cc0bbe650c2640204f66b14f015f1a8",
     urls = [
-        "https://github.com/google-ml-infra/rules_ml_toolchain/archive/398d613aea7a4c294da49b79a6d6f3f8732bd84c.tar.gz",
+        "https://github.com/google-ml-infra/rules_ml_toolchain/archive/2eddbc595cc0bbe650c2640204f66b14f015f1a8.tar.gz",
     ],
 )
 
@@ -246,6 +239,10 @@ local_config_python_stub(name = "local_execution_config_python")
 
 # Initialize tensorflow workspace.
 # The chain mirrors LiteRT's own WORKSPACE structure exactly.
+load("@litert//:litert_workspace.bzl", "litert_workspace")
+
+litert_workspace()
+
 load("@org_tensorflow//tensorflow:workspace3.bzl", "tf_workspace3")
 
 tf_workspace3()

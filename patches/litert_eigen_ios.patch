@@ -1,0 +1,27 @@
+diff --git a/litert_workspace.bzl b/litert_workspace.bzl
+--- a/litert_workspace.bzl
++++ b/litert_workspace.bzl
+@@ -132,6 +132,7 @@
+     tf_http_archive(
+         name = "eigen_archive",
+         build_file = "//third_party/eigen3:eigen_archive.BUILD",
++        patch_file = ["//third_party/eigen3:eigen_ios.patch"],
+         sha256 = "35c6126e246585d9cf6600b65471582c2701aae64b784a6fd19168a90cfc841e",
+         strip_prefix = "eigen-ea13a98decd497a8c5588fb5de71b57bcf10d864",
+         urls = tf_mirror_urls("https://gitlab.com/libeigen/eigen/-/archive/ea13a98decd497a8c5588fb5de71b57bcf10d864/eigen-ea13a98decd497a8c5588fb5de71b57bcf10d864.tar.gz"),
+diff --git a/third_party/eigen3/eigen_ios.patch b/third_party/eigen3/eigen_ios.patch
+--- /dev/null
++++ b/third_party/eigen3/eigen_ios.patch
+@@ -0,0 +1,12 @@
++--- a/Eigen/src/Core/util/Macros.h
+++++ b/Eigen/src/Core/util/Macros.h
++@@ -1300,8 +1300,7 @@
++   EIGEN_MAKE_SCALAR_BINARY_OP_ONTHELEFT(METHOD, OPNAME) \
++   EIGEN_MAKE_SCALAR_BINARY_OP_ONTHERIGHT(METHOD, OPNAME)
++ 
++-#if (defined(_CPPUNWIND) || defined(__EXCEPTIONS)) && !defined(EIGEN_CUDA_ARCH) && !defined(EIGEN_EXCEPTIONS) && \
++-    !defined(EIGEN_USE_SYCL) && !defined(EIGEN_HIP_DEVICE_COMPILE)
+++#if !defined(EIGEN_NOEXCEPTIONS_OVERRIDE) && ((defined(_CPPUNWIND) || (defined(__EXCEPTIONS) && defined(__exceptions__))) && !defined(EIGEN_CUDA_ARCH) && !defined(EIGEN_EXCEPTIONS) && !defined(EIGEN_USE_SYCL) && !defined(EIGEN_HIP_DEVICE_COMPILE))
++ #define EIGEN_EXCEPTIONS
++ #endif
++
