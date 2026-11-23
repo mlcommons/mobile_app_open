@@ -105,14 +105,3 @@ diff --git a/tensorflow/core/framework/BUILD b/tensorflow/core/framework/BUILD
          "//tensorflow/core/framework/registration:options.h",
          "//tensorflow/core/framework/registration:registration.h",
      ],
-diff --git a/third_party/xla/xla/tsl/platform/BUILD b/third_party/xla/xla/tsl/platform/BUILD
---- a/third_party/xla/xla/tsl/platform/BUILD
-+++ b/third_party/xla/xla/tsl/platform/BUILD
-@@ -202,6 +202,7 @@
-         "ram_file_system.h",
-         "resource.h",
-         "status.h",
-+        "status_macros.h",
-         "statusor.h",
-         "threadpool.h",
-         "threadpool_interface.h",
