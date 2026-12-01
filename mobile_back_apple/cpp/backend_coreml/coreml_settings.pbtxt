@@ -124,8 +124,8 @@ benchmark_setting {
     accelerator_name: "cpu&gpu&ane"
     accelerator_desc: "All compute units"
     model_file: {
-      model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v3_0/MobileBERT.mlmodel"
-      model_checksum: "c7d544b5b3bd6cd9df7ebe8f04ecb7f9"
+      model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/mobilebert_qat_w8a8_sym_all.mlpackage.zip"
+      model_checksum: "56b6dcc63812ac9f114b8835bd8ed61d"
     }
   }
   delegate_choice: {
@@ -133,8 +133,8 @@ benchmark_setting {
     accelerator_name: "cpu&gpu"
     accelerator_desc: "CPU and GPU"
     model_file: {
-      model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v3_0/MobileBERT.mlmodel"
-      model_checksum: "c7d544b5b3bd6cd9df7ebe8f04ecb7f9"
+      model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/mobilebert_qat_w8a8_sym_all.mlpackage.zip"
+      model_checksum: "56b6dcc63812ac9f114b8835bd8ed61d"
     }
   }
   delegate_selected: "CPU & GPU & ANE"
