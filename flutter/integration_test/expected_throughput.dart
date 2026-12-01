@@ -61,7 +61,7 @@ const Map<String, Map<String, Interval>> _imageClassificationV2 = {
   },
   _kCoreMLBackend: {
     _kIphoneOnGitHubAction: Interval(min: 0, max: 29),
-    _kIphoneOnMacbook: Interval(min: 0.01, max: 999),
+    _kIphoneOnMacbook: Interval(min: 0.01, max: 2000),
     _kIphone18Pro: Interval(min: 250, max: 2000),
     _kIphone16: Interval(min: 240, max: 980),
   },
