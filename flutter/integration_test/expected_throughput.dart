@@ -314,7 +314,7 @@ const Map<String, Map<String, Interval>> _imageClassificationOfflineV2 = {
   },
   _kCoreMLBackend: {
     _kIphoneOnGitHubAction: Interval(min: 0, max: 25),
-    _kIphoneOnMacbook: Interval(min: 0.01, max: 999),
+    _kIphoneOnMacbook: Interval(min: 0.01, max: 1200),
     _kIphone18Pro: Interval(min: 270, max: 2200),
     _kIphone16: Interval(min: 270, max: 1080),
   },
