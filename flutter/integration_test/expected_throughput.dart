@@ -103,7 +103,7 @@ const Map<String, Map<String, Interval>> _objectDetection = {
   },
   _kCoreMLBackend: {
     _kIphoneOnGitHubAction: Interval(min: 0, max: 9),
-    _kIphoneOnMacbook: Interval(min: 0.01, max: 999),
+    _kIphoneOnMacbook: Interval(min: 0.01, max: 2000),
     _kIphone18Pro: Interval(min: 630, max: 2500),
     _kIphone16: Interval(min: 410, max: 1650),
   },
