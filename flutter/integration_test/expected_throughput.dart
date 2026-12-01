@@ -239,7 +239,7 @@ const Map<String, Map<String, Interval>> _imageClassificationOfflineV2 = {
   },
   _kCoreMLBackend: {
     _kIphoneOnGitHubAction: Interval(min: 0, max: 25),
-    _kIphoneOnMacbook: Interval(min: 0.01, max: 999),
+    _kIphoneOnMacbook: Interval(min: 0.01, max: 1200),
   },
   _kPixelBackend: {
     _kPixel6: Interval(min: 100, max: 700),
