@@ -181,8 +181,8 @@ benchmark_setting {
     accelerator_name: "cpu&gpu&ane"
     accelerator_desc: "All compute units"
     model_file: {
-      model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v3_0/edsr_f32b5_fp32.mlmodel"
-      model_checksum: "62489706f20b0c2ae561fb2204eefb61"
+      model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/edsr_f32b5_tflite_sym.mlpackage.zip"
+      model_checksum: "5562a32969dd3f5f39f950b2c3b0270c"
     }
   }
   delegate_choice: {
@@ -190,8 +190,8 @@ benchmark_setting {
     accelerator_name: "cpu&gpu"
     accelerator_desc: "CPU and GPU"
     model_file: {
-      model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v3_0/edsr_f32b5_fp32.mlmodel"
-      model_checksum: "62489706f20b0c2ae561fb2204eefb61"
+      model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/edsr_f32b5_tflite_sym.mlpackage.zip"
+      model_checksum: "5562a32969dd3f5f39f950b2c3b0270c"
     }
   }
   delegate_choice: {
@@ -199,8 +199,8 @@ benchmark_setting {
     accelerator_name: "cpu&ane"
     accelerator_desc: "CPU and Neural Engine"
     model_file: {
-      model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v3_0/edsr_f32b5_fp32.mlmodel"
-      model_checksum: "62489706f20b0c2ae561fb2204eefb61"
+      model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/edsr_f32b5_tflite_sym.mlpackage.zip"
+      model_checksum: "5562a32969dd3f5f39f950b2c3b0270c"
     }
   }
   delegate_selected: "CPU & GPU & ANE"
