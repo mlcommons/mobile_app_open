@@ -108,6 +108,18 @@ const Map<String, Interval> _stableDiffusion = {
   'samsung_npu': Interval(min: 0, max: 1.0),
 };
 
+const Map<String, Interval> _llm8b = {
+  'cpu': Interval(min: 0, max: 1.0),
+  'cpu&gpu': Interval(min: 0, max: 1.0),
+  'cpu&ane': Interval(min: 0, max: 1.0),
+};
+
+const Map<String, Interval> _llm8bInstruct = {
+  'cpu': Interval(min: 0, max: 1.0),
+  'cpu&gpu': Interval(min: 0, max: 1.0),
+  'cpu&ane': Interval(min: 0, max: 1.0),
+};
+
 const benchmarkExpectedAccuracy = {
   BenchmarkId.imageClassificationV2: _imageClassificationV2,
   BenchmarkId.objectDetection: _objectDetection,
@@ -115,5 +127,7 @@ const benchmarkExpectedAccuracy = {
   BenchmarkId.naturalLanguageProcessing: _naturalLanguageProcessing,
   BenchmarkId.superResolution: _superResolution,
   BenchmarkId.stableDiffusion: _stableDiffusion,
+  BenchmarkId.llm8b: _llm8b,
+  BenchmarkId.llm8bInstruct: _llm8bInstruct,
   BenchmarkId.imageClassificationOfflineV2: _imageClassificationOfflineV2,
 };

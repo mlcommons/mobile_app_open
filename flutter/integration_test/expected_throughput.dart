@@ -341,6 +341,16 @@ const Map<String, Map<String, Interval>> _imageClassificationOfflineV2 = {
   },
 };
 
+const Map<String, Map<String, Interval>> _llm8b = {
+  _kTFLiteBackend: {},
+  _kCoreMLBackend: {},
+};
+
+const Map<String, Map<String, Interval>> _llm8bInstruct = {
+  _kTFLiteBackend: {},
+  _kCoreMLBackend: {},
+};
+
 const benchmarkExpectedThroughput = {
   BenchmarkId.imageClassificationV2: _imageClassificationV2,
   BenchmarkId.objectDetection: _objectDetection,
@@ -348,5 +358,7 @@ const benchmarkExpectedThroughput = {
   BenchmarkId.naturalLanguageProcessing: _naturalLanguageProcessing,
   BenchmarkId.superResolution: _superResolution,
   BenchmarkId.stableDiffusion: _stableDiffusion,
+  BenchmarkId.llm8b: _llm8b,
+  BenchmarkId.llm8bInstruct: _llm8bInstruct,
   BenchmarkId.imageClassificationOfflineV2: _imageClassificationOfflineV2,
 };
