@@ -2,7 +2,7 @@
 # proto-message: BackendSetting
 
 # Offer the TFLite fallback next to Core ML for every benchmark, so tasks
-# Core ML does not support (llm, stable_diffusion) stay available and users
+# Core ML does not support (e.g. llm-3b) stay available and users
 # can compare backends per benchmark.
 fallback_policy: FALLBACK_COEXIST
 
@@ -204,4 +204,43 @@ benchmark_setting {
     }
   }
   delegate_selected: "CPU & GPU & ANE"
+}
+
+benchmark_setting {
+  benchmark_id: "stable_diffusion"
+  framework: "Core ML"
+  custom_setting {
+    id: "pipeline"
+    value: "StableDiffusionPipeline"
+  }
+  custom_setting {
+    id: "text_encoder_filename"
+    value: "text_encoder.mlpackage"
+  }
+  custom_setting {
+    id: "diffusion_model_filename"
+    value: "unet_w8.mlpackage"
+  }
+  custom_setting {
+    id: "decoder_filename"
+    value: "vae_decoder.mlpackage"
+  }
+  delegate_choice: {
+    delegate_name: "CPU & ANE"
+    accelerator_name: "cpu&ane"
+    accelerator_desc: "CPU and Neural Engine"
+    model_file: {
+      model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/text_encoder.mlpackage.zip"
+      model_checksum: "34b912e56ee40bd1ceaf6d55e5fc35a4"
+    }
+    model_file: {
+      model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/unet_w8.mlpackage.zip"
+      model_checksum: "1b8aa4c43f507f3918c2c576341c8d23"
+    }
+    model_file: {
+      model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/vae_decoder.mlpackage.zip"
+      model_checksum: "d89a450fc5e5c97f4237a6379af25eec"
+    }
+  }
+  delegate_selected: "CPU & ANE"
 }
