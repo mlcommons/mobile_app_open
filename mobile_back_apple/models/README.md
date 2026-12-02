@@ -33,8 +33,9 @@ pip install -r requirements.txt
 | `edsr_int8.py` | EDSR (`edsr_f32b5` INT8 W8 / W8A8) | Super Resolution | `.mlpackage` |
 | `tflite_to_coreml.py` | Any quantized INT8/UINT8 `.tflite` | Direct TFLite W8A8 -> Core ML | `.mlpackage` |
 | `stable_diffusion.py` | Stable Diffusion 1.5 (Text Encoder / UNet FP16, W8, 6-bit / VAE) | Text-to-Image (Stable Diffusion) | `.mlpackage` |
+| `llama8b/export_coreml.py` | Llama 3.1 8B (7-chunk ANE GPTQ-LUT W4) | LLM (`llm-8b`, `llm-8b-instruct`) | `.mlpackage` |
 
-## Converting the 6 Core ML Benchmarks
+## Converting the 7 Core ML Benchmarks
 
 Run all commands from `mobile_back_apple/models/` with the virtual environment activated:
 
@@ -182,6 +183,15 @@ Run all commands from `mobile_back_apple/models/` with the virtual environment a
 * **MLPerf `v5_0/tflite` weight check & upstream `timestep_embeddings_data.bin.ts` note:**
   * Weight inspection confirmed MLPerf `v5_0/tflite` (`sd_text_encoder_dynamic_int8.tflite`, `sd_diffusion_model_dynamic_int8.tflite`, `sd_decoder_dynamic_fp16.tflite`) derives from the same `stable-diffusion-v1-5/stable-diffusion-v1-5` checkpoint (`VAE post_quant_conv`/`conv_in`/`conv_out` `cos = 1.0000`, `UNet conv_in`/`conv_out` `cos >= 0.9999`, `time_embedding.linear_2` bias `cos = 1.0000`, `text_encoder` int8 output `cos = 0.985–0.988`).
   * Shipped `timestep_embeddings_data.bin.ts` stores `h2 = linear_2(SiLU(linear_1(time_proj(t))))` (`cos = 1.0000`), whereas `sd_diffusion_model_dynamic_int8.tflite` still applies `diffusion_model/dense` (`linear_2`) at its input — causing shipped `v5_0` TFLite to apply `linear_2` twice (`CLIP = 11.45 / 15.05` on prompts 0–1). Substituting `h1 = SiLU(linear_1(time_proj(t)))` fixes the double projection and yielded the `25.25` clamped (`24.62` wrap) reference score above (`CoreMLStableDiffusion` computes timestep projections inside the UNet model and is unaffected).
+
+### 7. Llama 3.1 8B (`llm-8b`, `llm-8b-instruct`)
+
+* **Quantize & export 7-chunk ANE `.mlpackage` files** (`llama8b_lutm_c0_ane.mlpackage` .. `llama8b_lutm_c6_ane.mlpackage`, for Apple devices with `>= 10 GiB` DRAM):
+
+  ```shell
+  python3 llama8b/quantize_gptq_lut.py
+  python3 llama8b/export_coreml.py
+  ```
 
 ### Packaging for `coreml_settings.pbtxt`
 
