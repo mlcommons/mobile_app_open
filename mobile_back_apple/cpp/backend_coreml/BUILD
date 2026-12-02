@@ -15,7 +15,7 @@
 
 # we borrow tflite_jni_binary even for non-tflite one
 load("@build_bazel_rules_apple//apple:apple.bzl", "apple_xcframework")
-load("@build_bazel_rules_swift//swift:swift.bzl", "swift_library")
+load("@build_bazel_rules_swift//swift:swift.bzl", "swift_library", "swift_test")
 load("@org_tensorflow//tensorflow/lite:build_def.bzl", "tflite_jni_binary")
 load("//flutter/cpp/proto:pbtxt2header.bzl", "pbtxt2header")
 
@@ -54,6 +54,7 @@ objc_library(
 swift_library(
     name = "coreml_util",
     srcs = [
+        "coreml_stable_diffusion.swift",
         "coreml_util.swift",
     ],
     # Xcode 27 no longer defaults the language mode, so swiftc refuses to build
@@ -65,6 +66,18 @@ swift_library(
     generates_header = True,
     deps = [
         ":apple_frameworks",
+    ],
+)
+
+swift_test(
+    name = "coreml_stable_diffusion_test",
+    srcs = ["coreml_stable_diffusion_test.swift"],
+    copts = [
+        "-swift-version",
+        "6",
+    ],
+    deps = [
+        ":coreml_util",
     ],
 )
 

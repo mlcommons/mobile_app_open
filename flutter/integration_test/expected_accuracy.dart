@@ -100,6 +100,7 @@ const Map<String, Interval> _stableDiffusion = {
   'tpu': Interval(min: 0, max: 1.0),
   'ane|TFLite': Interval(min: 0, max: 1.0),
   'ane|Core ML': Interval(min: 0, max: 1.0),
+  'cpu&ane': Interval(min: 0, max: 1.0),
   'cpu&gpu&ane': Interval(min: 0, max: 1.0),
   'snpe_dsp': Interval(min: 0, max: 1.0),
   'psnpe_dsp': Interval(min: 0, max: 1.0),
