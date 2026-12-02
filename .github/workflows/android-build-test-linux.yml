@@ -330,26 +330,20 @@ jobs:
       max-parallel: 1
       matrix:
         include:
+          # One device per backend: the newest device and OS that BrowserStack
+          # offers for it. This job runs on every PR, and BrowserStack gives
+          # us only 2 parallel sessions, so every older device or OS belongs
+          # in test-android-apk-unified-extended, which runs on master only.
           - backend: "tflite"
-            device: "Samsung Galaxy M32-11.0"
+            device: "Samsung Galaxy M32-11.0" # low-end; no vendor backend matches it
           - backend: "pixel"
-            device: "Google Pixel 9 Pro-15.0"
-          - backend: "qti"
-            device: "Samsung Galaxy S25 Ultra-15.0"
-          # the app fails on these devices with old Android build
-          # removing these for now
-          # - backend: "qti"
-          #  device: "Samsung Galaxy Tab S9-13.0"
-          # - backend: "qti"
-          #  device: "Samsung Galaxy S23 Ultra-13.0"
-          - backend: "samsung"
-            device: "Samsung Galaxy S24-16.0"
+            device: "Google Pixel 11 Pro-17.0"
           - backend: "qti"
             device: "Samsung Galaxy S26 Ultra-16.0" # SM-S948B, Snapdragon
           - backend: "samsung"
             device: "Samsung Galaxy S26-16.0" # SM-S942B, Exynos 2600
           - backend: "mtk"
-            device: "Samsung Galaxy Tab S10 Plus-15.0"
+            device: "Samsung Galaxy Tab S12 Plus-17.0" # SM-X846B, MT6993
     env:
       GCLOUD_BUCKET_PATH: gs://mobile-app-build-290400_github-actions/build/${{ needs.computed.outputs.build_number }}
       MAIN_APK_NAME: test-main-unified-${{ needs.computed.outputs.build_number }}.apk
@@ -427,6 +421,12 @@ jobs:
       max-parallel: 1
       matrix:
         include:
+          # Every device and OS other than the newest one per backend, which
+          # test-android-apk-unified already covers on each PR.
+          - backend: "pixel"
+            device: "Google Pixel 9 Pro-15.0"
+          - backend: "mtk"
+            device: "Samsung Galaxy Tab S10 Plus-15.0"
           - backend: "qti"
             device: "Samsung Galaxy S25-15.0"
           - backend: "qti"
@@ -436,9 +436,13 @@ jobs:
           # - backend: "qti"
           #   device: "Samsung Galaxy S24 Ultra-16.0"
           # - backend: "qti"
+          #  device: "Samsung Galaxy S23 Ultra-13.0"
+          # - backend: "qti"
           #  device: "Samsung Galaxy S23-13.0"
           # - backend: "qti"
           #  device: "Samsung Galaxy Tab S9-13.0"
+          - backend: "samsung"
+            device: "Samsung Galaxy S24-16.0"
           - backend: "samsung"
             device: "Samsung Galaxy S22 Ultra-12.0"
           - backend: "samsung"
@@ -529,7 +533,7 @@ jobs:
           - backend: "pixel"
             device: "Google Pixel 11 Pro-17.0"
           - backend: "mtk"
-            device: "Samsung Galaxy Tab S12 Plus-17.0" # MT6993
+            device: "Samsung Galaxy Tab S12 Plus-17.0" # SM-X846B, MT6993
           - backend: "qti"
             device: "Samsung Galaxy S26 Ultra-16.0" # SM-S948B, Snapdragon
           - backend: "samsung"

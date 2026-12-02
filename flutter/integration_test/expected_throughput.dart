@@ -28,10 +28,15 @@ const _kDN2103 = 'DN2103'; // OnePlus DN2103
 
 // Android devices on BrowserStack App Automate
 const _kPixel9Pro = 'Pixel 9 Pro'; // Google Pixel 9 Pro
+const _kPixel11Pro = 'Pixel 11 Pro'; // Google Pixel 11 Pro
 const _kS24 = 'SM-S921B'; // Samsung Galaxy S24
 const _kS24Ultra = 'SM-S928B'; // Samsung Galaxy S24 Ultra
 const _kS25Ultra = 'SM-S938B'; // Samsung Galaxy S25 Ultra
+const _kS26 = 'SM-S942B'; // Samsung Galaxy S26 (Exynos 2600)
+const _kS26Ultra = 'SM-S948B'; // Samsung Galaxy S26 Ultra
+const _kS26UltraUS = 'SM-S948U1'; // Samsung Galaxy S26 Ultra (US model)
 const _kS10Plus = 'SM-X826B'; // Samsung Galaxy Tab S10 Plus
+const _kS12Plus = 'SM-X846B'; // Samsung Galaxy Tab S12 Plus
 const _kM32 = 'SM-M326B'; // Samsung Galaxy M32
 
 // iOS
@@ -57,17 +62,24 @@ const Map<String, Map<String, Interval>> _imageClassificationV2 = {
   _kPixelBackend: {
     _kPixel6: Interval(min: 100, max: 600),
     _kPixel9Pro: Interval(min: 100, max: 600),
+    _kPixel11Pro: Interval(min: 110, max: 450),
   },
   _kQtiBackend: {
     _kS22Ultra: Interval(min: 250, max: 400),
     _kS24Ultra: Interval(min: 800, max: 1500),
     _kS25Ultra: Interval(min: 900, max: 2200),
+    _kS26Ultra: Interval(min: 1000, max: 2300),
+    _kS26UltraUS: Interval(min: 1000, max: 2300),
   },
   _kMediatekBackend: {
     _kDN2103: Interval(min: 4.5, max: 90),
     _kS10Plus: Interval(min: 400, max: 800),
+    _kS12Plus: Interval(min: 550, max: 2200),
   },
-  _kSamsungBackend: {_kS24: Interval(min: 600, max: 1000)},
+  _kSamsungBackend: {
+    _kS24: Interval(min: 600, max: 1000),
+    _kS26: Interval(min: 1100, max: 2600),
+  },
 };
 
 const Map<String, Map<String, Interval>> _objectDetection = {
@@ -88,17 +100,24 @@ const Map<String, Map<String, Interval>> _objectDetection = {
   _kPixelBackend: {
     _kPixel6: Interval(min: 200, max: 500),
     _kPixel9Pro: Interval(min: 200, max: 500),
+    _kPixel11Pro: Interval(min: 95, max: 380),
   },
   _kQtiBackend: {
     _kS22Ultra: Interval(min: 700, max: 1400),
     _kS24Ultra: Interval(min: 1800, max: 2700),
     _kS25Ultra: Interval(min: 2000, max: 4200),
+    _kS26Ultra: Interval(min: 2600, max: 6100),
+    _kS26UltraUS: Interval(min: 2600, max: 6100),
   },
   _kMediatekBackend: {
     _kDN2103: Interval(min: 120, max: 210),
     _kS10Plus: Interval(min: 1200, max: 2000),
+    _kS12Plus: Interval(min: 1400, max: 5700),
   },
-  _kSamsungBackend: {_kS24: Interval(min: 1400, max: 2400)},
+  _kSamsungBackend: {
+    _kS24: Interval(min: 1400, max: 2400),
+    _kS26: Interval(min: 2800, max: 6700),
+  },
 };
 
 const Map<String, Map<String, Interval>> _imageSegmentationV2 = {
@@ -119,17 +138,24 @@ const Map<String, Map<String, Interval>> _imageSegmentationV2 = {
   _kPixelBackend: {
     _kPixel6: Interval(min: 100, max: 190),
     _kPixel9Pro: Interval(min: 200, max: 500),
+    _kPixel11Pro: Interval(min: 150, max: 600),
   },
   _kQtiBackend: {
     _kS22Ultra: Interval(min: 400, max: 750),
     _kS24Ultra: Interval(min: 1200, max: 1600),
     _kS25Ultra: Interval(min: 1500, max: 2700),
+    _kS26Ultra: Interval(min: 1900, max: 4500),
+    _kS26UltraUS: Interval(min: 1900, max: 4500),
   },
   _kMediatekBackend: {
     _kDN2103: Interval(min: 45, max: 70),
     _kS10Plus: Interval(min: 800, max: 1500),
+    _kS12Plus: Interval(min: 1200, max: 4700),
   },
-  _kSamsungBackend: {_kS24: Interval(min: 800, max: 1500)},
+  _kSamsungBackend: {
+    _kS24: Interval(min: 800, max: 1500),
+    _kS26: Interval(min: 1800, max: 4500),
+  },
 };
 
 const Map<String, Map<String, Interval>> _naturalLanguageProcessing = {
@@ -150,17 +176,24 @@ const Map<String, Map<String, Interval>> _naturalLanguageProcessing = {
   _kPixelBackend: {
     _kPixel6: Interval(min: 2, max: 85),
     _kPixel9Pro: Interval(min: 60, max: 150),
+    _kPixel11Pro: Interval(min: 48, max: 190),
   },
   _kQtiBackend: {
     _kS22Ultra: Interval(min: 100, max: 200),
     _kS24Ultra: Interval(min: 250, max: 460),
     _kS25Ultra: Interval(min: 350, max: 1000),
+    _kS26Ultra: Interval(min: 620, max: 1500),
+    _kS26UltraUS: Interval(min: 620, max: 1500),
   },
   _kMediatekBackend: {
     _kDN2103: Interval(min: 1, max: 6),
     _kS10Plus: Interval(min: 100, max: 300),
+    _kS12Plus: Interval(min: 320, max: 1300),
   },
-  _kSamsungBackend: {_kS24: Interval(min: 220, max: 350)},
+  _kSamsungBackend: {
+    _kS24: Interval(min: 220, max: 350),
+    _kS26: Interval(min: 720, max: 1700),
+  },
 };
 
 const Map<String, Map<String, Interval>> _superResolution = {
@@ -181,17 +214,24 @@ const Map<String, Map<String, Interval>> _superResolution = {
   _kPixelBackend: {
     _kPixel6: Interval(min: 7, max: 17),
     _kPixel9Pro: Interval(min: 30, max: 70),
+    _kPixel11Pro: Interval(min: 30, max: 130),
   },
   _kQtiBackend: {
     _kS22Ultra: Interval(min: 25, max: 75),
     _kS24Ultra: Interval(min: 120, max: 180),
     _kS25Ultra: Interval(min: 200, max: 340),
+    _kS26Ultra: Interval(min: 340, max: 810),
+    _kS26UltraUS: Interval(min: 340, max: 810),
   },
   _kMediatekBackend: {
     _kDN2103: Interval(min: 5, max: 15),
     _kS10Plus: Interval(min: 150, max: 300),
+    _kS12Plus: Interval(min: 230, max: 940),
   },
-  _kSamsungBackend: {_kS24: Interval(min: 90, max: 180)},
+  _kSamsungBackend: {
+    _kS24: Interval(min: 90, max: 180),
+    _kS26: Interval(min: 260, max: 610),
+  },
 };
 
 // TODO (anhappdev): update expected throughput for stable diffusion
@@ -213,17 +253,24 @@ const Map<String, Map<String, Interval>> _stableDiffusion = {
   _kPixelBackend: {
     _kPixel6: Interval(min: 0, max: 100),
     _kPixel9Pro: Interval(min: 0, max: 100),
+    _kPixel11Pro: Interval(min: 0, max: 100),
   },
   _kQtiBackend: {
     _kS22Ultra: Interval(min: 0, max: 100),
     _kS24Ultra: Interval(min: 0, max: 100),
     _kS25Ultra: Interval(min: 0, max: 100),
+    _kS26Ultra: Interval(min: 0, max: 100),
+    _kS26UltraUS: Interval(min: 0, max: 100),
   },
   _kMediatekBackend: {
     _kDN2103: Interval(min: 0, max: 100),
     _kS10Plus: Interval(min: 0, max: 100),
+    _kS12Plus: Interval(min: 0, max: 100),
   },
-  _kSamsungBackend: {_kS24: Interval(min: 0, max: 100)},
+  _kSamsungBackend: {
+    _kS24: Interval(min: 0, max: 100),
+    _kS26: Interval(min: 0, max: 100),
+  },
 };
 
 const Map<String, Map<String, Interval>> _imageClassificationOfflineV2 = {
@@ -244,17 +291,24 @@ const Map<String, Map<String, Interval>> _imageClassificationOfflineV2 = {
   _kPixelBackend: {
     _kPixel6: Interval(min: 100, max: 700),
     _kPixel9Pro: Interval(min: 300, max: 700),
+    _kPixel11Pro: Interval(min: 400, max: 1600),
   },
   _kQtiBackend: {
     _kS22Ultra: Interval(min: 250, max: 450),
     _kS24Ultra: Interval(min: 900, max: 1700),
     _kS25Ultra: Interval(min: 1200, max: 2200),
+    _kS26Ultra: Interval(min: 1700, max: 4100),
+    _kS26UltraUS: Interval(min: 1700, max: 4100),
   },
   _kMediatekBackend: {
     _kDN2103: Interval(min: 4.5, max: 90),
     _kS10Plus: Interval(min: 700, max: 1200),
+    _kS12Plus: Interval(min: 1900, max: 7500),
   },
-  _kSamsungBackend: {_kS24: Interval(min: 800, max: 1200)},
+  _kSamsungBackend: {
+    _kS24: Interval(min: 800, max: 1200),
+    _kS26: Interval(min: 1900, max: 4400),
+  },
 };
 
 const benchmarkExpectedThroughput = {
