@@ -43,6 +43,7 @@ const _kM32 = 'SM-M326B'; // Samsung Galaxy M32
 const _kIphoneOnGitHubAction = 'iPhone16,2';
 const _kIphoneOnMacbook =
     'iPhone17,1'; // Also used on BrowserStack (iPhone 16 Pro)
+const _kIphone18Pro = 'iPhone19,2'; // iPhone 18 Pro on BrowserStack
 
 const Map<String, Map<String, Interval>> _imageClassificationV2 = {
   _kTFLiteBackend: {
@@ -54,10 +55,12 @@ const Map<String, Map<String, Interval>> _imageClassificationV2 = {
     _kM32: Interval(min: 5, max: 15),
     _kIphoneOnGitHubAction: Interval(min: 0, max: 29),
     _kIphoneOnMacbook: Interval(min: 0.01, max: 999),
+    _kIphone18Pro: Interval(min: 5, max: 20),
   },
   _kCoreMLBackend: {
     _kIphoneOnGitHubAction: Interval(min: 0, max: 29),
     _kIphoneOnMacbook: Interval(min: 0.01, max: 999),
+    _kIphone18Pro: Interval(min: 250, max: 2000),
   },
   _kPixelBackend: {
     _kPixel6: Interval(min: 100, max: 600),
@@ -92,10 +95,12 @@ const Map<String, Map<String, Interval>> _objectDetection = {
     _kM32: Interval(min: 20, max: 40),
     _kIphoneOnGitHubAction: Interval(min: 0, max: 9),
     _kIphoneOnMacbook: Interval(min: 0.01, max: 999),
+    _kIphone18Pro: Interval(min: 340, max: 1400),
   },
   _kCoreMLBackend: {
     _kIphoneOnGitHubAction: Interval(min: 0, max: 9),
     _kIphoneOnMacbook: Interval(min: 0.01, max: 999),
+    _kIphone18Pro: Interval(min: 630, max: 2500),
   },
   _kPixelBackend: {
     _kPixel6: Interval(min: 200, max: 500),
@@ -130,10 +135,12 @@ const Map<String, Map<String, Interval>> _imageSegmentationV2 = {
     _kM32: Interval(min: 2, max: 10),
     _kIphoneOnGitHubAction: Interval(min: 0, max: 9),
     _kIphoneOnMacbook: Interval(min: 0.01, max: 999),
+    _kIphone18Pro: Interval(min: 17, max: 140),
   },
   _kCoreMLBackend: {
     _kIphoneOnGitHubAction: Interval(min: 0, max: 9),
     _kIphoneOnMacbook: Interval(min: 0.01, max: 999),
+    _kIphone18Pro: Interval(min: 110, max: 450),
   },
   _kPixelBackend: {
     _kPixel6: Interval(min: 100, max: 190),
@@ -168,10 +175,12 @@ const Map<String, Map<String, Interval>> _naturalLanguageProcessing = {
     _kM32: Interval(min: 2, max: 5),
     _kIphoneOnGitHubAction: Interval(min: 0, max: 9),
     _kIphoneOnMacbook: Interval(min: 0.01, max: 999),
+    _kIphone18Pro: Interval(min: 16, max: 64),
   },
   _kCoreMLBackend: {
     _kIphoneOnGitHubAction: Interval(min: 0, max: 9),
     _kIphoneOnMacbook: Interval(min: 0.01, max: 999),
+    _kIphone18Pro: Interval(min: 100, max: 410),
   },
   _kPixelBackend: {
     _kPixel6: Interval(min: 2, max: 85),
@@ -206,10 +215,12 @@ const Map<String, Map<String, Interval>> _superResolution = {
     _kM32: Interval(min: 0.1, max: 3),
     _kIphoneOnGitHubAction: Interval(min: 0, max: 9),
     _kIphoneOnMacbook: Interval(min: 0.01, max: 999),
+    _kIphone18Pro: Interval(min: 22, max: 88),
   },
   _kCoreMLBackend: {
     _kIphoneOnGitHubAction: Interval(min: 0, max: 9),
     _kIphoneOnMacbook: Interval(min: 0.01, max: 999),
+    _kIphone18Pro: Interval(min: 22, max: 88),
   },
   _kPixelBackend: {
     _kPixel6: Interval(min: 7, max: 17),
@@ -245,10 +256,12 @@ const Map<String, Map<String, Interval>> _stableDiffusion = {
     _kM32: Interval(min: 0, max: 100),
     _kIphoneOnGitHubAction: Interval(min: 0, max: 100),
     _kIphoneOnMacbook: Interval(min: 0.01, max: 999),
+    _kIphone18Pro: Interval(min: 0, max: 100),
   },
   _kCoreMLBackend: {
     _kIphoneOnGitHubAction: Interval(min: 0, max: 100),
     _kIphoneOnMacbook: Interval(min: 0.01, max: 999),
+    _kIphone18Pro: Interval(min: 0, max: 100),
   },
   _kPixelBackend: {
     _kPixel6: Interval(min: 0, max: 100),
@@ -283,10 +296,12 @@ const Map<String, Map<String, Interval>> _imageClassificationOfflineV2 = {
     _kM32: Interval(min: 8, max: 18),
     _kIphoneOnGitHubAction: Interval(min: 0, max: 25),
     _kIphoneOnMacbook: Interval(min: 0.01, max: 999),
+    _kIphone18Pro: Interval(min: 9, max: 38),
   },
   _kCoreMLBackend: {
     _kIphoneOnGitHubAction: Interval(min: 0, max: 25),
     _kIphoneOnMacbook: Interval(min: 0.01, max: 999),
+    _kIphone18Pro: Interval(min: 270, max: 2200),
   },
   _kPixelBackend: {
     _kPixel6: Interval(min: 100, max: 700),
