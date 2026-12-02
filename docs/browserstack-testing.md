@@ -47,8 +47,8 @@ curl -u "$BROWSERSTACK_CREDENTIALS" \
 BROWSERSTACK_PROJECT=mobile_app_open \
 BROWSERSTACK_APP=test-main.apk \
 BROWSERSTACK_TEST_SUITE=test-helper.apk \
-BROWSERSTACK_BUILD_TAG="Samsung Galaxy S24-14.0" \
-BROWSERSTACK_DEVICES='["Samsung Galaxy S24-14.0"]' \
+BROWSERSTACK_BUILD_TAG="Samsung Galaxy S24-16.0" \
+BROWSERSTACK_DEVICES='["Samsung Galaxy S24-16.0"]' \
 BROWSERSTACK_LOGS_DIR=/tmp/browserstack-device-logs \
 bash .github/workflows/scripts/browserstack-app-automate.sh
 ```
