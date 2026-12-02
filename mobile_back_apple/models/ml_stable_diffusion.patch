@@ -1,0 +1,62 @@
+diff --git a/python_coreml_stable_diffusion/torch2coreml.py b/python_coreml_stable_diffusion/torch2coreml.py
+index 7078b31..89b068c 100644
+--- a/python_coreml_stable_diffusion/torch2coreml.py
++++ b/python_coreml_stable_diffusion/torch2coreml.py
+@@ -16,10 +16,13 @@ from diffusers import (
+     DiffusionPipeline,
+     ControlNetModel
+ )
+-from diffusionkit.tests.torch2coreml import (
+-    convert_mmdit_to_mlpackage,
+-    convert_vae_to_mlpackage
+-)
++try:
++    from diffusionkit.tests.torch2coreml import (
++        convert_mmdit_to_mlpackage,
++        convert_vae_to_mlpackage
++    )
++except ImportError:  # only needed for SD3
++    convert_mmdit_to_mlpackage = convert_vae_to_mlpackage = None
+ import gc
+ from huggingface_hub import snapshot_download
+ 
+@@ -30,6 +33,21 @@ logger = logging.getLogger(__name__)
+ logger.setLevel(logging.INFO)
+ 
+ import numpy as np
++
++# Modernization: numpy>=2.4 no longer converts size-1 arrays with ndim>0 to Python
++# scalars, which breaks coremltools' torch int()/bool() cast of folded constants.
++from coremltools.converters.mil.frontend.torch import ops as _ct_torch_ops
++_orig_cast = _ct_torch_ops._cast
++
++def _cast_numpy2(context, node, dtype, dtype_name):
++    x = _ct_torch_ops._get_inputs(context, node, expected=1)[0]
++    if x.can_be_folded_to_const() and np.ndim(x.val) > 0:
++        res = _ct_torch_ops.mb.const(val=dtype(np.asarray(x.val).reshape(())), name=node.name)
++        context.add(res, node.name)
++        return
++    return _orig_cast(context, node, dtype, dtype_name)
++
++_ct_torch_ops._cast = _cast_numpy2
+ import os
+ import requests
+ import shutil
+@@ -1506,11 +1524,14 @@ def get_pipeline(args):
+                                             use_safetensors=True,
+                                             use_auth_token=True)
+     else:
++        # Modernized: load fp32 weights (trace in fp32, coremltools casts to fp16),
++        # no variant/auth token, and no safety checker.
+         pipe = DiffusionPipeline.from_pretrained(model_version,
+-                                            torch_dtype=torch.float16,
+-                                            variant="fp16",
++                                            dtype=torch.float32,
+                                             use_safetensors=True,
+-                                            use_auth_token=True)
++                                            safety_checker=None,
++                                            feature_extractor=None,
++                                            requires_safety_checker=False)
+ 
+     logger.info(f"Done. Pipeline in effect: {pipe.__class__.__name__}")
+ 
