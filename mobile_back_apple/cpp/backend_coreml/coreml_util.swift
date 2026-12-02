@@ -7,10 +7,14 @@ struct MLFeature {
   public var description: MLFeatureDescription?
 }
 
-struct MLError: LocalizedError {
-  let message: String
+public struct MLError: LocalizedError {
+  public let message: String
 
-  var errorDescription: String? {
+  public init(message: String) {
+    self.message = message
+  }
+
+  public var errorDescription: String? {
     return message
   }
 }
@@ -110,7 +114,7 @@ enum ComputationUnitNameEnum: String {
   case cpuOnly = "cpuOnly"
 }
 
-private class MLCommonsComputationUnit {
+class MLCommonsComputationUnit {
   private var unit: MLComputeUnits = .all
 
   init(unitName: ComputationUnitNameEnum) {
@@ -177,8 +181,11 @@ private enum CompiledModelCache {
   static func loadModel(at sourceURL: URL, configuration: MLModelConfiguration) throws
     -> MLModel
   {
+    let modelName = sourceURL.lastPathComponent
     if sourceURL.pathExtension == "mlmodelc" {
-      return try MLModel(contentsOf: sourceURL, configuration: configuration)
+      return try CoreMLExecutor.loadWithRetry(modelName: modelName) { _ in
+        try MLModel(contentsOf: sourceURL, configuration: configuration)
+      }
     }
 
     let fingerprint = try fingerprintOf(sourceURL)
@@ -187,10 +194,17 @@ private enum CompiledModelCache {
     let fingerprintURL = entryURL.appendingPathComponent(fingerprintName)
 
     if (try? String(contentsOf: fingerprintURL, encoding: .utf8)) == fingerprint {
-      if let mlmodel = try? MLModel(contentsOf: compiledURL, configuration: configuration) {
-        return mlmodel
+      if FileManager.default.fileExists(atPath: compiledURL.path) {
+        do {
+          return try CoreMLExecutor.loadWithRetry(
+            modelName: modelName, maxAttempts: 2, retryDelay: 1.0
+          ) { _ in
+            try MLModel(contentsOf: compiledURL, configuration: configuration)
+          }
+        } catch {
+          NSLog("Cached compiled model is unreadable, recompiling: \(sourceURL.path)")
+        }
       }
-      NSLog("Cached compiled model is unreadable, recompiling: \(sourceURL.path)")
     }
 
     let temporaryURL = try MLModel.compileModel(at: sourceURL)
@@ -208,9 +222,13 @@ private enum CompiledModelCache {
       let loadURL =
         FileManager.default.fileExists(atPath: temporaryURL.path)
         ? temporaryURL : compiledURL
-      return try MLModel(contentsOf: loadURL, configuration: configuration)
+      return try CoreMLExecutor.loadWithRetry(modelName: modelName) { _ in
+        try MLModel(contentsOf: loadURL, configuration: configuration)
+      }
     }
-    return try MLModel(contentsOf: compiledURL, configuration: configuration)
+    return try CoreMLExecutor.loadWithRetry(modelName: modelName) { _ in
+      try MLModel(contentsOf: compiledURL, configuration: configuration)
+    }
   }
 
   private static func entryURLFor(_ sourceURL: URL) throws -> URL {
@@ -304,6 +322,50 @@ public class CoreMLExecutor: NSObject {
 
     self.prepareFeatureVector()
     self.preparePreallocInputs()
+  }
+
+  public static func isANECompilerHelperError(_ error: Error) -> Bool {
+    let ns = error as NSError
+    if ns.domain == NSCocoaErrorDomain && ns.code == 4097 {
+      return true
+    }
+    let text = "\(ns.localizedDescription) \(String(describing: error))"
+    return text.contains("ANECompilerService") || text.contains("MILCompilerForANE")
+      || text.contains("ANEF") || text.contains("helper application")
+  }
+
+  public static func loadWithRetry<T>(
+    modelName: String,
+    maxAttempts: Int = 3,
+    retryDelay: TimeInterval = 2.0,
+    sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
+    attempt: (Int) throws -> T
+  ) throws -> T {
+    let attempts = max(1, maxAttempts)
+    for n in 1...attempts {
+      do {
+        return try autoreleasepool { try attempt(n) }
+      } catch {
+        NSLog("Core ML load attempt \(n)/\(attempts) failed for \(modelName): \(error)")
+        if n < attempts {
+          sleep(retryDelay * Double(n))
+        } else {
+          let ns = error as NSError
+          var msg =
+            "Failed to load Core ML model \(modelName) after \(attempts) attempts (\(ns.domain) \(ns.code): \(ns.localizedDescription))"
+          if isANECompilerHelperError(error) {
+            msg +=
+              " [ANE compiler helper failure; retrying or relaunching usually succeeds once compiled model is cached]"
+          }
+          throw MLError(message: msg)
+        }
+      }
+    }
+    fatalError("unreachable")
+  }
+
+  static func loadModel(at url: URL, configuration config: MLModelConfiguration) throws -> MLModel {
+    return try CompiledModelCache.loadModel(at: url, configuration: config)
   }
 
   private static func isContiguous(_ array: MLMultiArray) -> Bool {
