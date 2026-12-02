@@ -54,6 +54,7 @@ objc_library(
 swift_library(
     name = "coreml_util",
     srcs = [
+        "coreml_llm.swift",
         "coreml_stable_diffusion.swift",
         "coreml_util.swift",
     ],
@@ -72,6 +73,18 @@ swift_library(
 swift_test(
     name = "coreml_stable_diffusion_test",
     srcs = ["coreml_stable_diffusion_test.swift"],
+    copts = [
+        "-swift-version",
+        "6",
+    ],
+    deps = [
+        ":coreml_util",
+    ],
+)
+
+swift_test(
+    name = "coreml_llm_test",
+    srcs = ["coreml_llm_test.swift"],
     copts = [
         "-swift-version",
         "6",
