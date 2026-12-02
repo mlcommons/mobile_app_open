@@ -301,7 +301,7 @@ jobs:
           if-no-files-found: error
 
   test-android-apk-unified:
-    name: ${{ matrix.backend }}-${{ matrix.device }} (${{ matrix.apk }})
+    name: ${{ matrix.backend }}-${{ matrix.device }} (unified)
     needs:
       - computed
       - build-android-apk
@@ -335,30 +335,20 @@ jobs:
           # offers for it. This job runs on every PR, and BrowserStack gives
           # us only 2 parallel sessions, so every older device or OS belongs
           # in test-android-apk-unified-extended, which runs on master only.
-          #
-          # `apk` picks the test APK. The vendor legs use the unified APK, the
-          # one we ship. On every recent device a vendor backend matches and
-          # the unified APK then never offers TFLite, so the tflite leg runs
-          # the tflite-only APK instead.
           - backend: "tflite"
-            device: "Google Pixel 11 Pro-17.0"
-            apk: "tflite"
+            device: "Samsung Galaxy M32-11.0" # low-end; no vendor backend matches it
           - backend: "pixel"
             device: "Google Pixel 11 Pro-17.0"
-            apk: "unified"
           - backend: "qti"
             device: "Samsung Galaxy S26 Ultra-16.0" # SM-S948B, Snapdragon
-            apk: "unified"
           - backend: "samsung"
             device: "Samsung Galaxy S26-16.0" # SM-S942B, Exynos 2600
-            apk: "unified"
           - backend: "mtk"
             device: "Samsung Galaxy Tab S12 Plus-17.0" # SM-X846B, MT6993
-            apk: "unified"
     env:
       GCLOUD_BUCKET_PATH: gs://mobile-app-build-290400_github-actions/build/${{ needs.computed.outputs.build_number }}
-      MAIN_APK_NAME: test-main-${{ matrix.apk }}-${{ needs.computed.outputs.build_number }}.apk
-      HELPER_APK_NAME: test-helper-${{ matrix.apk }}-${{ needs.computed.outputs.build_number }}.apk
+      MAIN_APK_NAME: test-main-unified-${{ needs.computed.outputs.build_number }}.apk
+      HELPER_APK_NAME: test-helper-unified-${{ needs.computed.outputs.build_number }}.apk
       BROWSERSTACK_LOGS_DIR: /tmp/browserstack-device-logs
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -372,8 +362,8 @@ jobs:
           version: '>= 363.0.0'
       - name: Download test APK
         run: |
-          gsutil cp $GCLOUD_BUCKET_PATH/test-main-${{ matrix.apk }}.apk /tmp/$MAIN_APK_NAME
-          gsutil cp $GCLOUD_BUCKET_PATH/test-helper-${{ matrix.apk }}.apk /tmp/$HELPER_APK_NAME
+          gsutil cp $GCLOUD_BUCKET_PATH/test-main-unified.apk /tmp/$MAIN_APK_NAME
+          gsutil cp $GCLOUD_BUCKET_PATH/test-helper-unified.apk /tmp/$HELPER_APK_NAME
       - name: Upload main app
         run: |
           curl -u "$BROWSERSTACK_CREDENTIALS" \
@@ -434,11 +424,6 @@ jobs:
         include:
           # Every device and OS other than the newest one per backend, which
           # test-android-apk-unified already covers on each PR.
-          #
-          # No vendor backend matches the Galaxy M32, so it is the leg where
-          # the unified APK tries every vendor backend and falls back to TFLite.
-          - backend: "tflite"
-            device: "Samsung Galaxy M32-11.0"
           - backend: "pixel"
             device: "Google Pixel 9 Pro-15.0"
           - backend: "mtk"
@@ -545,7 +530,7 @@ jobs:
       matrix:
         include:
           - backend: "tflite"
-            device: "Google Pixel 11 Pro-17.0"
+            device: "Samsung Galaxy M32-11.0"
           - backend: "pixel"
             device: "Google Pixel 11 Pro-17.0"
           - backend: "mtk"
