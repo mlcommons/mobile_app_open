@@ -341,8 +341,12 @@ jobs:
             device: "Google Pixel 11 Pro-17.0"
           - backend: "qti"
             device: "Samsung Galaxy S26 Ultra-16.0" # SM-S948B, Snapdragon
+          # Not the Galaxy S26: BrowserStack often hands out its Snapdragon
+          # model (SM-S942U1) under that name, which runs the qti backend and
+          # still passes. The Galaxy S24 is the newest device that almost
+          # always gets the Exynos model.
           - backend: "samsung"
-            device: "Samsung Galaxy S26-16.0" # SM-S942B, Exynos 2600
+            device: "Samsung Galaxy S24-16.0" # SM-S921B, Exynos 2400
           - backend: "mtk"
             device: "Samsung Galaxy Tab S12 Plus-17.0" # SM-X846B, MT6993
     env:
@@ -443,7 +447,7 @@ jobs:
           # - backend: "qti"
           #  device: "Samsung Galaxy Tab S9-13.0"
           - backend: "samsung"
-            device: "Samsung Galaxy S24-16.0"
+            device: "Samsung Galaxy S26-16.0" # SM-S942B, Exynos 2600, or a Snapdragon SM-S942U1
           - backend: "samsung"
             device: "Samsung Galaxy S22 Ultra-12.0"
           - backend: "samsung"
@@ -538,7 +542,7 @@ jobs:
           - backend: "qti"
             device: "Samsung Galaxy S26 Ultra-16.0" # SM-S948B, Snapdragon
           - backend: "samsung"
-            device: "Samsung Galaxy S26-16.0" # SM-S942B, Exynos 2600
+            device: "Samsung Galaxy S24-16.0" # SM-S921B, Exynos 2400
     env:
       GCLOUD_BUCKET_PATH: gs://mobile-app-build-290400_github-actions/build/${{ needs.computed.outputs.build_number }}
       MAIN_APK_NAME: test-main-${{ matrix.backend }}-${{ needs.computed.outputs.build_number }}.apk
