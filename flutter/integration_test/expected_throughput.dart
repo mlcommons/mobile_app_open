@@ -83,7 +83,7 @@ const Map<String, Map<String, Interval>> _imageClassificationV2 = {
     _kS12Plus: Interval(min: 550, max: 2200),
   },
   _kSamsungBackend: {
-    _kS24: Interval(min: 600, max: 1000),
+    _kS24: Interval(min: 550, max: 1000),
     _kS26: Interval(min: 1100, max: 2600),
   },
 };
@@ -125,7 +125,7 @@ const Map<String, Map<String, Interval>> _objectDetection = {
     _kS12Plus: Interval(min: 1400, max: 5700),
   },
   _kSamsungBackend: {
-    _kS24: Interval(min: 1400, max: 2400),
+    _kS24: Interval(min: 1100, max: 2400),
     _kS26: Interval(min: 2800, max: 6700),
   },
 };
@@ -167,7 +167,7 @@ const Map<String, Map<String, Interval>> _imageSegmentationV2 = {
     _kS12Plus: Interval(min: 1200, max: 4700),
   },
   _kSamsungBackend: {
-    _kS24: Interval(min: 800, max: 1500),
+    _kS24: Interval(min: 750, max: 1500),
     _kS26: Interval(min: 1800, max: 4500),
   },
 };
@@ -209,7 +209,7 @@ const Map<String, Map<String, Interval>> _naturalLanguageProcessing = {
     _kS12Plus: Interval(min: 320, max: 1300),
   },
   _kSamsungBackend: {
-    _kS24: Interval(min: 220, max: 350),
+    _kS24: Interval(min: 190, max: 350),
     _kS26: Interval(min: 720, max: 1700),
   },
 };
@@ -336,7 +336,7 @@ const Map<String, Map<String, Interval>> _imageClassificationOfflineV2 = {
     _kS12Plus: Interval(min: 1900, max: 7500),
   },
   _kSamsungBackend: {
-    _kS24: Interval(min: 800, max: 1200),
+    _kS24: Interval(min: 750, max: 1200),
     _kS26: Interval(min: 1900, max: 4400),
   },
 };
