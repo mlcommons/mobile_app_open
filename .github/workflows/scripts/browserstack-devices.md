@@ -69,6 +69,8 @@ The CI column shows where a device is tested and with which OS version: `PR` on 
 
 ## iOS
 
+The test package cannot start on iOS 15 or 16: the test runner needs a library those versions do not have. iOS 17 is the oldest version we can test.
+
 | Device | OS | Chipset | CI |
 |---|---|---|---|
 | iPad 6th | 11 | A10 Fusion | |
@@ -95,7 +97,7 @@ The CI column shows where a device is tested and with which OS version: `PR` on 
 | iPhone 14 Plus | 16 | A15 Bionic | |
 | iPhone 14 Pro | 16, 26 | A16 Bionic | |
 | iPhone 14 Pro Max | 16 | A16 Bionic | |
-| iPhone 15 | 17, 26, 27 | A16 Bionic | |
+| iPhone 15 | 17, 26, 27 | A16 Bionic | master (17) |
 | iPhone 15 Plus | 17 | A16 Bionic | |
 | iPhone 15 Pro | 17, 27 | A17 Pro | |
 | iPhone 15 Pro Max | 17, 26 | A17 Pro | |
