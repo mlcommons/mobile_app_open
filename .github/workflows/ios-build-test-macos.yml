@@ -23,8 +23,38 @@ jobs:
         env:
           OFFSET: ${{ vars.FLUTTER_BUILD_NUMBER_OFFSET }}
         run: echo "build_number=$((GITHUB_RUN_NUMBER + ${OFFSET:-0}))" >> "$GITHUB_OUTPUT"
+      # Device tests run on BrowserStack, where the whole repository shares 2
+      # parallel sessions. A pull request that only changes documentation
+      # cannot change the app, so its device tests are skipped. Every other
+      # event (push, merge queue, manual run) always runs them.
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        id: checkout_pr
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        with:
+          # The pull request merge commit and both of its parents.
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Decide whether device tests are needed
+        id: device_tests
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          CHECKOUT_OUTCOME: ${{ steps.checkout_pr.outcome }}
+        run: |
+          needed=true
+          # HEAD is the merge of the pull request into its base, so its first
+          # parent is the base and the diff is what the pull request changes.
+          if [[ "$EVENT_NAME" == "pull_request" && "$CHECKOUT_OUTCOME" == "success" ]] && git rev-parse --verify --quiet "HEAD^2" > /dev/null; then
+            needed="$(git diff --name-only --no-renames -z "HEAD^1" HEAD | bash .github/workflows/scripts/device-tests-needed.sh)" || needed=true
+          fi
+          # Anything other than a clear "false" means run the tests.
+          [[ "$needed" == "false" ]] || needed=true
+          echo "Device tests needed: $needed"
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
     outputs:
       build_number: ${{ steps.set.outputs.build_number }}
+      device_tests: ${{ steps.device_tests.outputs.needed }}
 
   build:
     name: Build iOS app (${{ matrix.label }})
@@ -253,14 +283,19 @@ jobs:
     needs:
       - computed
       - build
+    if: needs.computed.outputs.device_tests != 'false'
     runs-on: ubuntu-22.04
     permissions:
       contents: read
-    timeout-minutes: 135
+    timeout-minutes: 340
     # BrowserStack allows only 2 parallel sessions on this account, and a
     # superseded run's device tests starve the current one -- this job has
     # already failed with BROWSERSTACK_ALL_PARALLELS_IN_USE. Cancel the previous
     # run's job for the same device when a new commit arrives.
+    #
+    # Runs on other branches and PRs still compete for those sessions, so each
+    # leg first waits for a free one (browserstack-wait-for-seat.sh) instead of
+    # failing. The job timeout leaves room for that wait.
     #
     # Deliberately per job, not workflow-wide: the two "Build iOS app" jobs must
     # always run to completion, both to publish their test package and to leave a
@@ -292,11 +327,15 @@ jobs:
           name: ios-test-package-${{ matrix.backend }}-${{ needs.computed.outputs.build_number }}
           path: /tmp
       - name: Upload test package to BrowserStack
+        timeout-minutes: 20
         run: |
           curl -u "$BROWSERSTACK_CREDENTIALS" \
           -X POST "https://api-cloud.browserstack.com/app-automate/flutter-integration-tests/v2/ios/test-package" \
           -F "file=@/tmp/$TEST_PACKAGE_NAME" \
           -F "custom_id=$TEST_PACKAGE_NAME"
+      - name: Wait for a free BrowserStack session
+        timeout-minutes: 185
+        run: bash .github/workflows/scripts/browserstack-wait-for-seat.sh
       - uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
         name: Trigger App Automate
         env:
@@ -309,11 +348,14 @@ jobs:
           BROWSERSTACK_DEVICES: >-
             ["${{ matrix.device }}"]
         with:
-          timeout_minutes: 60
+          timeout_minutes: 70
           max_attempts: 2
           retry_wait_seconds: 300
           retry_on_exit_code: 9
           command: |
+            # A retry starts a new build, so check again for a free session,
+            # but only briefly: if none frees up, trigger anyway as before.
+            BROWSERSTACK_SEAT_WAIT_TIMEOUT=480 bash .github/workflows/scripts/browserstack-wait-for-seat.sh || true
             bash .github/workflows/scripts/browserstack-app-automate.sh
       - name: Upload BrowserStack logs
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
