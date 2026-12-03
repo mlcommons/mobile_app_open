@@ -319,9 +319,10 @@ jobs:
     #
     # The group has to include the matrix values, or the legs of a single run
     # would cancel each other. It deliberately leaves the job name out so that
-    # an older run's -extended leg is also cancelled by a newer run's -unified
-    # leg for the same device; within one run those never overlap, because
-    # -extended and -single both need -unified.
+    # an older run's -single leg is also cancelled by a newer run's -unified
+    # leg for the same backend and device; within one run those never overlap,
+    # because -single needs -unified. -extended tests other devices, so it
+    # only ever cancels an older run's -extended leg.
     concurrency:
       group: browserstack-${{ github.ref }}-${{ matrix.backend }}-${{ matrix.device }}
       cancel-in-progress: true
@@ -330,26 +331,24 @@ jobs:
       max-parallel: 1
       matrix:
         include:
+          # One device per backend: the newest device and OS that BrowserStack
+          # offers for it. This job runs on every PR, and BrowserStack gives
+          # us only 2 parallel sessions, so every older device or OS belongs
+          # in test-android-apk-unified-extended, which runs on master only.
           - backend: "tflite"
-            device: "Samsung Galaxy M32-11.0"
+            device: "Samsung Galaxy M32-11.0" # SM-M326B, Dimensity 720; no vendor backend matches it
           - backend: "pixel"
-            device: "Google Pixel 9 Pro-15.0"
+            device: "Google Pixel 11 Pro-17.0" # Tensor G6
           - backend: "qti"
-            device: "Samsung Galaxy S25 Ultra-15.0"
-          # the app fails on these devices with old Android build
-          # removing these for now
-          # - backend: "qti"
-          #  device: "Samsung Galaxy Tab S9-13.0"
-          # - backend: "qti"
-          #  device: "Samsung Galaxy S23 Ultra-13.0"
+            device: "Samsung Galaxy S26 Ultra-16.0" # SM-S948B or SM-S948U1, Snapdragon 8 Elite Gen 5
+          # Not the Galaxy S26: BrowserStack often hands out its Snapdragon
+          # model (SM-S942U1) under that name, which runs the qti backend and
+          # still passes. The Galaxy S24 is the newest device that almost
+          # always gets the Exynos model.
           - backend: "samsung"
-            device: "Samsung Galaxy S24-14.0"
-          - backend: "qti"
-            device: "Samsung Galaxy S26 Ultra-16.0" # SM-S948B, Snapdragon
-          - backend: "samsung"
-            device: "Samsung Galaxy S26-16.0" # SM-S942B, Exynos 2600
+            device: "Samsung Galaxy S24-16.0" # SM-S921B, Exynos 2400, rarely a Snapdragon SM-S921U1
           - backend: "mtk"
-            device: "Samsung Galaxy Tab S10 Plus-15.0"
+            device: "Samsung Galaxy Tab S12 Plus-17.0" # SM-X846B, Dimensity 9500 (MT6993)
     env:
       GCLOUD_BUCKET_PATH: gs://mobile-app-build-290400_github-actions/build/${{ needs.computed.outputs.build_number }}
       MAIN_APK_NAME: test-main-unified-${{ needs.computed.outputs.build_number }}.apk
@@ -427,26 +426,36 @@ jobs:
       max-parallel: 1
       matrix:
         include:
+          # Every device and OS other than the newest one per backend, which
+          # test-android-apk-unified already covers on each PR.
+          - backend: "pixel"
+            device: "Google Pixel 9 Pro-15.0" # Tensor G4
+          - backend: "mtk"
+            device: "Samsung Galaxy Tab S10 Plus-15.0" # SM-X826B, Dimensity 9300+ (MT6989)
           - backend: "qti"
-            device: "Samsung Galaxy S25-15.0"
+            device: "Samsung Galaxy S25-15.0" # SM-S931B, Snapdragon 8 Elite
           - backend: "qti"
-            device: "Samsung Galaxy S25 Ultra-15.0"
+            device: "Samsung Galaxy S25 Ultra-15.0" # SM-S938B, Snapdragon 8 Elite
           # the app fails on these devices with old Android build
           # removing these for now
           # - backend: "qti"
           #   device: "Samsung Galaxy S24 Ultra-16.0"
           # - backend: "qti"
+          #  device: "Samsung Galaxy S23 Ultra-13.0"
+          # - backend: "qti"
           #  device: "Samsung Galaxy S23-13.0"
           # - backend: "qti"
           #  device: "Samsung Galaxy Tab S9-13.0"
           - backend: "samsung"
-            device: "Samsung Galaxy S22 Ultra-12.0"
+            device: "Samsung Galaxy S26-16.0" # SM-S942B, Exynos 2600, or a Snapdragon SM-S942U1
           - backend: "samsung"
-            device: "Samsung Galaxy S22 Plus-12.0"
+            device: "Samsung Galaxy S22 Ultra-12.0" # SM-S908B, Exynos 2200, or a Snapdragon SM-S908E
           - backend: "samsung"
-            device: "Samsung Galaxy S22-12.0"
+            device: "Samsung Galaxy S22 Plus-12.0" # SM-S906B, Exynos 2200, or a Snapdragon SM-S906E
           - backend: "samsung"
-            device: "Samsung Galaxy S21-12.0"
+            device: "Samsung Galaxy S22-12.0" # SM-S901B, Exynos 2200, or a Snapdragon SM-S901E
+          - backend: "samsung"
+            device: "Samsung Galaxy S21-12.0" # SM-G991B, Exynos 2100
     env:
       GCLOUD_BUCKET_PATH: gs://mobile-app-build-290400_github-actions/build/${{ needs.computed.outputs.build_number }}
       MAIN_APK_NAME: test-main-unified-${{ needs.computed.outputs.build_number }}.apk
@@ -525,15 +534,15 @@ jobs:
       matrix:
         include:
           - backend: "tflite"
-            device: "Samsung Galaxy M32-11.0"
+            device: "Samsung Galaxy M32-11.0" # SM-M326B, Dimensity 720; no vendor backend matches it
           - backend: "pixel"
-            device: "Google Pixel 9 Pro-15.0"
+            device: "Google Pixel 11 Pro-17.0" # Tensor G6
           - backend: "mtk"
-            device: "Samsung Galaxy Tab S10 Plus-15.0"
+            device: "Samsung Galaxy Tab S12 Plus-17.0" # SM-X846B, Dimensity 9500 (MT6993)
           - backend: "qti"
-            device: "Samsung Galaxy S25 Ultra-15.0"
+            device: "Samsung Galaxy S26 Ultra-16.0" # SM-S948B or SM-S948U1, Snapdragon 8 Elite Gen 5
           - backend: "samsung"
-            device: "Samsung Galaxy S24-14.0"
+            device: "Samsung Galaxy S24-16.0" # SM-S921B, Exynos 2400, rarely a Snapdragon SM-S921U1
     env:
       GCLOUD_BUCKET_PATH: gs://mobile-app-build-290400_github-actions/build/${{ needs.computed.outputs.build_number }}
       MAIN_APK_NAME: test-main-${{ matrix.backend }}-${{ needs.computed.outputs.build_number }}.apk
