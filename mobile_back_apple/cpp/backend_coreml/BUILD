@@ -39,7 +39,7 @@ apple_xcframework(
     },
     minimum_os_versions = {
         "ios": "15.0",
-        "macos": "13.1",
+        "macos": "15.0",
     },
     deps = [
         "//mobile_back_apple/cpp/backend_coreml:coreml_c",
