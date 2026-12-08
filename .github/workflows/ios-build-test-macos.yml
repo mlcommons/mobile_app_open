@@ -312,10 +312,85 @@ jobs:
       max-parallel: 1
       matrix:
         include:
+          # The newest iPhone and iOS that BrowserStack offers. This job runs on
+          # every PR, and BrowserStack gives us only 2 parallel sessions, so
+          # every older device or OS belongs in test-ios-browserstack-extended,
+          # which runs on master only.
           - backend: "tflite"
-            device: "iPhone 16 Pro-18"
+            device: "iPhone 18 Pro-27" # iPhone19,2, A20 Pro
           - backend: "apple"
-            device: "iPhone 16 Pro-18"
+            device: "iPhone 18 Pro-27" # iPhone19,2, A20 Pro
+    env:
+      TEST_PACKAGE_NAME: ios_tests-${{ matrix.backend }}-${{ needs.computed.outputs.build_number }}.zip
+      BROWSERSTACK_LOGS_DIR: /tmp/browserstack-device-logs
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - name: Download test package
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ios-test-package-${{ matrix.backend }}-${{ needs.computed.outputs.build_number }}
+          path: /tmp
+      - name: Upload test package to BrowserStack
+        run: |
+          curl -u "$BROWSERSTACK_CREDENTIALS" \
+          -X POST "https://api-cloud.browserstack.com/app-automate/flutter-integration-tests/v2/ios/test-package" \
+          -F "file=@/tmp/$TEST_PACKAGE_NAME" \
+          -F "custom_id=$TEST_PACKAGE_NAME"
+      - uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
+        name: Trigger App Automate
+        env:
+          BROWSERSTACK_PLATFORM: ios
+          BROWSERSTACK_CREDENTIALS: ${{ secrets.BROWSERSTACK_CREDENTIALS }}
+          BROWSERSTACK_PROJECT: ${{ github.event.repository.name }}
+          BROWSERSTACK_TEST_PACKAGE: ${{ env.TEST_PACKAGE_NAME }}
+          BROWSERSTACK_BUILD_TAG: ${{ matrix.backend }}-${{ matrix.device }}
+          BROWSERSTACK_LOGS_DIR: ${{ env.BROWSERSTACK_LOGS_DIR }}
+          BROWSERSTACK_DEVICES: >-
+            ["${{ matrix.device }}"]
+        with:
+          timeout_minutes: 60
+          max_attempts: 2
+          retry_wait_seconds: 300
+          retry_on_exit_code: 9
+          command: |
+            bash .github/workflows/scripts/browserstack-app-automate.sh
+      - name: Upload BrowserStack logs
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: logs-${{ matrix.backend }}-${{ matrix.device }}-${{ needs.computed.outputs.build_number }}
+          path: ${{ env.BROWSERSTACK_LOGS_DIR }}
+          retention-days: 28
+          if-no-files-found: error
+
+  test-ios-browserstack-extended:
+    name: ${{ matrix.backend }}-${{ matrix.device }} (extended)
+    needs:
+      - computed
+      - build
+      - test-ios-browserstack
+    if: github.ref == 'refs/heads/master' || vars.EXTENDED_TESTS_ON_PR == 'true'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    timeout-minutes: 135
+    # Same BrowserStack session budget as test-ios-browserstack above; see the
+    # comment there for why this is per job and per matrix leg.
+    concurrency:
+      group: browserstack-${{ github.ref }}-${{ matrix.backend }}-${{ matrix.device }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          # Every device and OS other than the newest one, which
+          # test-ios-browserstack already covers on each PR: an older phone on an
+          # older iOS.
+          - backend: "tflite"
+            device: "iPhone 16-18" # iPhone17,3, A18
+          - backend: "apple"
+            device: "iPhone 16-18" # iPhone17,3, A18
     env:
       TEST_PACKAGE_NAME: ios_tests-${{ matrix.backend }}-${{ needs.computed.outputs.build_number }}.zip
       BROWSERSTACK_LOGS_DIR: /tmp/browserstack-device-logs
