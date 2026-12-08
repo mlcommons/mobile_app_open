@@ -112,6 +112,22 @@ bash .github/workflows/scripts/browserstack-app-automate.sh
 | `BROWSERSTACK_BUILD_TAG` | Yes | Both | Tag for identifying the build |
 | `BROWSERSTACK_DEVICES` | Yes | Both | JSON array of device strings, e.g. `'["iPhone 16 Pro-18"]'` |
 | `BROWSERSTACK_LOGS_DIR` | No | Both | Directory to download device logs to |
+| `BROWSERSTACK_SEAT_WAIT_TIMEOUT` | No | Both | Seconds to wait for a free session before giving up (default `10800`). Used by `browserstack-wait-for-seat.sh` |
+| `BROWSERSTACK_SEAT_POLL_INTERVAL` | No | Both | Seconds between checks for a free session (default `30`). Used by `browserstack-wait-for-seat.sh` |
+
+## Waiting for a free session
+
+Our BrowserStack plan runs only a few devices at the same time, and every
+workflow run in the repository shares that limit. The CI jobs therefore
+wait for a free session before they trigger a build. To do the same
+locally, run this before the trigger script:
+
+```bash
+bash .github/workflows/scripts/browserstack-wait-for-seat.sh
+```
+
+Pull requests that change only documentation (files under `docs/`, or
+`.md` files in the repository root) skip the device tests altogether.
 
 ## Monitoring
 

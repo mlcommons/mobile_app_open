@@ -24,8 +24,38 @@ jobs:
         env:
           OFFSET: ${{ vars.FLUTTER_BUILD_NUMBER_OFFSET }}
         run: echo "build_number=$((GITHUB_RUN_NUMBER + ${OFFSET:-0}))" >> "$GITHUB_OUTPUT"
+      # Device tests run on BrowserStack, where the whole repository shares 2
+      # parallel sessions. A pull request that only changes documentation
+      # cannot change the app, so its device tests are skipped. Every other
+      # event (push, merge queue, manual run) always runs them.
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        id: checkout_pr
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        with:
+          # The pull request merge commit and both of its parents.
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Decide whether device tests are needed
+        id: device_tests
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          CHECKOUT_OUTCOME: ${{ steps.checkout_pr.outcome }}
+        run: |
+          needed=true
+          # HEAD is the merge of the pull request into its base, so its first
+          # parent is the base and the diff is what the pull request changes.
+          if [[ "$EVENT_NAME" == "pull_request" && "$CHECKOUT_OUTCOME" == "success" ]] && git rev-parse --verify --quiet "HEAD^2" > /dev/null; then
+            needed="$(git diff --name-only --no-renames -z "HEAD^1" HEAD | bash .github/workflows/scripts/device-tests-needed.sh)" || needed=true
+          fi
+          # Anything other than a clear "false" means run the tests.
+          [[ "$needed" == "false" ]] || needed=true
+          echo "Device tests needed: $needed"
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
     outputs:
       build_number: ${{ steps.set.outputs.build_number }}
+      device_tests: ${{ steps.device_tests.outputs.needed }}
 
   build-android-image:
     needs: computed
@@ -305,13 +335,17 @@ jobs:
     needs:
       - computed
       - build-android-apk
-    if: github.event_name != 'workflow_dispatch'
+    if: github.event_name != 'workflow_dispatch' && needs.computed.outputs.device_tests != 'false'
     runs-on: ubuntu-22.04
-    timeout-minutes: 135
+    timeout-minutes: 340
     # BrowserStack allows only 2 parallel sessions on this account, so a
     # superseded run's device tests starve the current one and it fails with
     # BROWSERSTACK_ALL_PARALLELS_IN_USE. Cancel the previous run's job for the
     # same device as soon as a new commit arrives.
+    #
+    # Runs on other branches and PRs still compete for those sessions, so each
+    # leg first waits for a free one (browserstack-wait-for-seat.sh) instead of
+    # failing. The job timeout leaves room for that wait.
     #
     # Deliberately per job rather than workflow-wide: the build jobs must always
     # run to completion. GitHub runners are plentiful, and a build that finishes
@@ -370,17 +404,22 @@ jobs:
           gsutil cp $GCLOUD_BUCKET_PATH/test-main-unified.apk /tmp/$MAIN_APK_NAME
           gsutil cp $GCLOUD_BUCKET_PATH/test-helper-unified.apk /tmp/$HELPER_APK_NAME
       - name: Upload main app
+        timeout-minutes: 20
         run: |
           curl -u "$BROWSERSTACK_CREDENTIALS" \
           -X POST "https://api-cloud.browserstack.com/app-automate/flutter-integration-tests/v2/android/app" \
           -F "file=@/tmp/$MAIN_APK_NAME" \
           -F "custom_id=$MAIN_APK_NAME"
       - name: Upload test suite
+        timeout-minutes: 20
         run: |
           curl -u "$BROWSERSTACK_CREDENTIALS" \
           -X POST "https://api-cloud.browserstack.com/app-automate/flutter-integration-tests/v2/android/test-suite" \
           -F "file=@/tmp/$HELPER_APK_NAME" \
           -F "custom_id=$HELPER_APK_NAME"
+      - name: Wait for a free BrowserStack session
+        timeout-minutes: 185
+        run: bash .github/workflows/scripts/browserstack-wait-for-seat.sh
       - uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
         name: Trigger App Automate
         env:
@@ -393,11 +432,14 @@ jobs:
           BROWSERSTACK_DEVICES: >-
             ["${{ matrix.device }}"]
         with:
-          timeout_minutes: 60
+          timeout_minutes: 70
           max_attempts: 2
           retry_wait_seconds: 300
           retry_on_exit_code: 9
           command: |
+            # A retry starts a new build, so check again for a free session,
+            # but only briefly: if none frees up, trigger anyway as before.
+            BROWSERSTACK_SEAT_WAIT_TIMEOUT=480 bash .github/workflows/scripts/browserstack-wait-for-seat.sh || true
             bash .github/workflows/scripts/browserstack-app-automate.sh
       - name: Upload BrowserStack logs
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -416,7 +458,7 @@ jobs:
       - test-android-apk-unified
     if: github.ref == 'refs/heads/master' || vars.EXTENDED_TESTS_ON_PR == 'true'
     runs-on: ubuntu-22.04
-    timeout-minutes: 135
+    timeout-minutes: 340
     # Same BrowserStack session budget as test-android-apk-unified above; see
     # the comment there for why this is per job and per matrix leg.
     concurrency:
@@ -467,17 +509,22 @@ jobs:
           gsutil cp $GCLOUD_BUCKET_PATH/test-main-unified.apk /tmp/$MAIN_APK_NAME
           gsutil cp $GCLOUD_BUCKET_PATH/test-helper-unified.apk /tmp/$HELPER_APK_NAME
       - name: Upload main app
+        timeout-minutes: 20
         run: |
           curl -u "$BROWSERSTACK_CREDENTIALS" \
           -X POST "https://api-cloud.browserstack.com/app-automate/flutter-integration-tests/v2/android/app" \
           -F "file=@/tmp/$MAIN_APK_NAME" \
           -F "custom_id=$MAIN_APK_NAME"
       - name: Upload test suite
+        timeout-minutes: 20
         run: |
           curl -u "$BROWSERSTACK_CREDENTIALS" \
           -X POST "https://api-cloud.browserstack.com/app-automate/flutter-integration-tests/v2/android/test-suite" \
           -F "file=@/tmp/$HELPER_APK_NAME" \
           -F "custom_id=$HELPER_APK_NAME"
+      - name: Wait for a free BrowserStack session
+        timeout-minutes: 185
+        run: bash .github/workflows/scripts/browserstack-wait-for-seat.sh
       - uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
         name: Trigger App Automate
         env:
@@ -490,11 +537,14 @@ jobs:
           BROWSERSTACK_DEVICES: >-
             ["${{ matrix.device }}"]
         with:
-          timeout_minutes: 60
+          timeout_minutes: 70
           max_attempts: 2
           retry_wait_seconds: 300
           retry_on_exit_code: 9
           command: |
+            # A retry starts a new build, so check again for a free session,
+            # but only briefly: if none frees up, trigger anyway as before.
+            BROWSERSTACK_SEAT_WAIT_TIMEOUT=480 bash .github/workflows/scripts/browserstack-wait-for-seat.sh || true
             bash .github/workflows/scripts/browserstack-app-automate.sh
       - name: Upload BrowserStack logs
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -513,7 +563,7 @@ jobs:
       - computed
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-22.04
-    timeout-minutes: 135
+    timeout-minutes: 340
     # Same BrowserStack session budget as test-android-apk-unified above; see
     # the comment there for why this is per job and per matrix leg.
     concurrency:
@@ -554,17 +604,22 @@ jobs:
           gsutil cp $GCLOUD_BUCKET_PATH/test-main-${{ matrix.backend }}.apk /tmp/$MAIN_APK_NAME
           gsutil cp $GCLOUD_BUCKET_PATH/test-helper-${{ matrix.backend }}.apk /tmp/$HELPER_APK_NAME
       - name: Upload main app
+        timeout-minutes: 20
         run: |
           curl -u "$BROWSERSTACK_CREDENTIALS" \
           -X POST "https://api-cloud.browserstack.com/app-automate/flutter-integration-tests/v2/android/app" \
           -F "file=@/tmp/$MAIN_APK_NAME" \
           -F "custom_id=$MAIN_APK_NAME"
       - name: Upload test suite
+        timeout-minutes: 20
         run: |
           curl -u "$BROWSERSTACK_CREDENTIALS" \
           -X POST "https://api-cloud.browserstack.com/app-automate/flutter-integration-tests/v2/android/test-suite" \
           -F "file=@/tmp/$HELPER_APK_NAME" \
           -F "custom_id=$HELPER_APK_NAME"
+      - name: Wait for a free BrowserStack session
+        timeout-minutes: 185
+        run: bash .github/workflows/scripts/browserstack-wait-for-seat.sh
       - uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
         name: Trigger App Automate
         env:
@@ -577,11 +632,14 @@ jobs:
           BROWSERSTACK_DEVICES: >-
             ["${{ matrix.device }}"]
         with:
-          timeout_minutes: 60
+          timeout_minutes: 70
           max_attempts: 2
           retry_wait_seconds: 300
           retry_on_exit_code: 9
           command: |
+            # A retry starts a new build, so check again for a free session,
+            # but only briefly: if none frees up, trigger anyway as before.
+            BROWSERSTACK_SEAT_WAIT_TIMEOUT=480 bash .github/workflows/scripts/browserstack-wait-for-seat.sh || true
             bash .github/workflows/scripts/browserstack-app-automate.sh
       - name: Upload BrowserStack logs
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
