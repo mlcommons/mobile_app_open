@@ -350,12 +350,12 @@ jobs:
       matrix:
         include:
           # Every device and OS other than the newest one, which
-          # test-ios-browserstack already covers on each PR. iOS 17 is the oldest
-          # version the test package can start on.
+          # test-ios-browserstack already covers on each PR: an older phone on an
+          # older iOS.
           - backend: "tflite"
-            device: "iPhone 15-17" # iPhone15,4, A16 Bionic
+            device: "iPhone 16-18" # iPhone17,3, A18
           - backend: "apple"
-            device: "iPhone 15-17" # iPhone15,4, A16 Bionic
+            device: "iPhone 16-18" # iPhone17,3, A18
     env:
       TEST_PACKAGE_NAME: ios_tests-${{ matrix.backend }}-${{ needs.computed.outputs.build_number }}.zip
       BROWSERSTACK_LOGS_DIR: /tmp/browserstack-device-logs

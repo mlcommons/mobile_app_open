@@ -97,11 +97,11 @@ The test package cannot start on iOS 15 or 16: the test runner needs a library t
 | iPhone 14 Plus | 16 | A15 Bionic | |
 | iPhone 14 Pro | 16, 26 | A16 Bionic | |
 | iPhone 14 Pro Max | 16 | A16 Bionic | |
-| iPhone 15 | 17, 26, 27 | A16 Bionic | master (17) |
+| iPhone 15 | 17, 26, 27 | A16 Bionic | |
 | iPhone 15 Plus | 17 | A16 Bionic | |
 | iPhone 15 Pro | 17, 27 | A17 Pro | |
 | iPhone 15 Pro Max | 17, 26 | A17 Pro | |
-| iPhone 16 | 18 | A18 | |
+| iPhone 16 | 18 | A18 | master (18) |
 | iPhone 16 Plus | 18 | A18 | |
 | iPhone 16 Pro | 18 | A18 Pro | |
 | iPhone 16 Pro Max | 18, 27 | A18 Pro | |
