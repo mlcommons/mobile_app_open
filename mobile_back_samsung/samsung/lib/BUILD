@@ -21,6 +21,7 @@ pbtxt2header(
         "public/include/mbe_config_2400.pbtxt",
         "public/include/mbe_config_2500.pbtxt",
         "public/include/mbe_config_2600.pbtxt",
+        "public/include/mbe_config_2700.pbtxt",
     ],
 )
 
@@ -42,6 +43,7 @@ cc_library(
         "public/include/mbe_config_2400.hpp",
         "public/include/mbe_config_2500.hpp",
         "public/include/mbe_config_2600.hpp",
+        "public/include/mbe_config_2700.hpp",
         "public/include/mbe_core_holder.hpp",
         "public/include/mbe_helper.hpp",
         "public/include/mbe_loader.hpp",

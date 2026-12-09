@@ -123,6 +123,8 @@ static int get_core_id_from_hardware(const char *hardware) {
     core_id = SOC_2500;
   else if (strstr((char *)hardware, "9965"))
     core_id = SOC_2600;
+  else if (strstr((char *)hardware, "9975"))
+    core_id = SOC_2700;
   else
     return CORE_INVALID;
   return core_id;
@@ -169,6 +171,8 @@ const char *core_ctrl::get_benchmark_config(int core_id) {
     settings = mbe_config_2500_pbtxt.c_str();
   } else if (core_id == SOC_2600) {
     settings = mbe_config_2600_pbtxt.c_str();
+  } else if (core_id == SOC_2700) {
+    settings = mbe_config_2700_pbtxt.c_str();
   }
   return settings;
 }

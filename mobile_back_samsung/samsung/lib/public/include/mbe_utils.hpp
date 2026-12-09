@@ -35,6 +35,7 @@ enum DEVICE_ID {
   SOC_2400,
   SOC_2500,
   SOC_2600,
+  SOC_2700,
   CORE_MAX
 };
 
