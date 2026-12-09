@@ -1,0 +1,309 @@
+# proto-file: flutter/cpp/proto/backend_setting.proto
+# proto-message: BackendSetting
+
+common_setting {
+  id: "num_threads"
+  name: "Number of threads"
+  value {
+    value: "4"
+    name: "4 threads"
+  }
+}
+
+benchmark_setting {
+  benchmark_id: "image_segmentation_v2"
+  framework: "ENN"
+  delegate_choice: {
+    delegate_name: "ENN_NPU"
+    accelerator_name: "samsung_npu"
+    accelerator_desc: "NPU"
+    custom_setting {
+      id: "preset"
+      value: "1007"
+    }
+    custom_setting {
+      id: "i_type"
+      value: "Int8"
+    }
+    custom_setting {
+      id: "o_type"
+      value: "Uint8"
+    }
+    custom_setting {
+      id: "extension"
+      value: "true"
+    }
+    custom_setting {
+      id: "lazy_mode"
+      value: "true"
+    }
+    model_file: {
+    model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_0_3/samsung/exynos2700/sm_uint8.nnc"
+    model_checksum: "bd9b8a8a8fb3e4e13cc1313891fd4738"
+    }
+  }
+  delegate_selected: "ENN_NPU"
+  single_stream_expected_latency_ns: 300000
+}
+
+benchmark_setting {
+  benchmark_id: "object_detection"
+  framework: "ENN"
+  delegate_choice: {
+    delegate_name: "ENN_NPU"
+    accelerator_name: "samsung_npu"
+    accelerator_desc: "NPU"
+    custom_setting {
+      id: "preset"
+      value: "1007"
+    }
+    custom_setting {
+      id: "i_type"
+      value: "Int8"
+    }
+    custom_setting {
+      id: "o_type"
+      value: "Float32"
+    }
+    custom_setting {
+      id: "extension"
+      value: "true"
+    }
+    custom_setting {
+      id: "lazy_mode"
+      value: "true"
+    }
+    model_file: {
+    model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_0_3/samsung/exynos2700/od.nnc"
+    model_checksum: "244786de79b15ed8aac9319c118603ca"
+    }
+  }
+  delegate_selected: "ENN_NPU"
+  single_stream_expected_latency_ns: 200000
+}
+
+benchmark_setting {
+  benchmark_id: "super_resolution"
+  framework: "ENN"
+  delegate_choice: {
+    delegate_name: "ENN_NPU"
+    accelerator_name: "samsung_npu"
+    accelerator_desc: "NPU"
+    custom_setting {
+      id: "preset"
+      value: "1008"
+    }
+    custom_setting {
+      id: "i_type"
+      value: "Int8"
+    }
+    custom_setting {
+      id: "o_type"
+      value: "Int8"
+    }
+    custom_setting {
+      id: "extension"
+      value: "true"
+    }
+    custom_setting {
+      id: "lazy_mode"
+      value: "true"
+    }
+    model_file: {
+    model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_0_3/samsung/exynos2700/sr.nnc"
+    model_checksum: "544393def7ffb4a07743d7b26f096daa"
+    }
+  }
+  delegate_selected: "ENN_NPU"
+  single_stream_expected_latency_ns: 990000
+}
+
+benchmark_setting {
+  benchmark_id: "natural_language_processing"
+  framework: "ENN"
+  delegate_choice: {
+    delegate_name: "ENN_NPU"
+    accelerator_name: "npu"
+    accelerator_desc: "npu"
+    custom_setting {
+      id: "preset"
+      value: "1007"
+    }
+    custom_setting {
+      id: "i_type"
+      value: "Int32"
+    }
+    custom_setting {
+      id: "o_type"
+      value: "Float32"
+    }
+    custom_setting {
+      id: "extension"
+      value: "true"
+    }
+    custom_setting {
+      id: "lazy_mode"
+      value: "true"
+    }
+    model_file: {
+    model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_0_3/samsung/exynos2700/mobile_bert.nnc"
+    model_checksum: "8e2dd6563f07b9de0c6465717c64644b"
+    }
+  }
+  delegate_selected: "ENN_NPU"
+  single_stream_expected_latency_ns: 990000
+}
+
+benchmark_setting {
+  benchmark_id: "image_classification_v2"
+  framework: "ENN"
+  delegate_choice: {
+    delegate_name: "ENN_NPU"
+    accelerator_name: "samsung_npu"
+    accelerator_desc: "NPU"
+    custom_setting {
+      id: "preset"
+      value: "1007"
+    }
+    custom_setting {
+      id: "i_type"
+      value: "Uint8"
+    }
+    custom_setting {
+      id: "o_type"
+      value: "Float32"
+    }
+    custom_setting {
+      id: "extension"
+      value: "true"
+    }
+    custom_setting {
+      id: "lazy_mode"
+      value: "true"
+    }
+    model_file: {
+    model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_0_3/samsung/exynos2700/mnv4_large.nnc"
+    model_checksum: "d34b20cbe5fe96c22b51afbc3f96efca"
+    }
+  }
+  delegate_selected: "ENN_NPU"
+  single_stream_expected_latency_ns: 300000
+}
+
+benchmark_setting {
+  benchmark_id: "image_classification_offline_v2"
+  framework: "ENN"
+  delegate_choice: {
+    delegate_name: "ENN_NPU"
+    accelerator_name: "samsung_npu"
+    accelerator_desc: "npu"
+    batch_size: 6144
+    custom_setting {
+      id: "scenario"
+      value: "offline"
+    }
+    custom_setting {
+      id: "preset"
+      value: "1004"
+    }
+    custom_setting {
+      id: "i_type"
+      value: "Uint8"
+    }
+    custom_setting {
+      id: "o_type"
+      value: "Float32"
+    }
+    custom_setting {
+      id: "extension"
+      value: "false"
+    }
+    custom_setting {
+      id: "lazy_mode"
+      value: "false"
+    }
+    model_file: {
+    model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_0_3/samsung/exynos2700/mnv4_large_offline.nnc"
+    model_checksum: "fb55d724045cf4e4aaa9fcd52fb85965"
+    }
+  }
+  delegate_selected: "ENN_NPU"
+}
+
+benchmark_setting {
+  benchmark_id: "llm-8b"
+  framework: "ENN"
+  delegate_choice: {
+    delegate_name: "ENN_NPU"
+    accelerator_name: "samsung_npu"
+    accelerator_desc: "NPU"
+    model_file: {
+      model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_0_3/samsung/exynos2700/llama8b.zip"
+      model_checksum: "2da2b66a55c179d75ad2a4a11bc25c52"
+    }
+    model_file: {
+      model_path: "https://mobile.mlcommons-storage.org/app-resources/datasets/v6_0/llama3_1b.spm.model"
+      model_checksum: "2ad260fc18b965ce16006d76c9327082"
+    }
+  }
+  delegate_selected: "ENN_NPU"
+  custom_setting {
+    id: "pipeline"
+    value: "LLMPipeline"
+  }
+  custom_setting {
+    id: "tokenizer_filename"
+    value: "llama3_1b.spm.model"
+  }
+  custom_setting {
+    id: "scenario"
+    value: "mmlu"
+  }
+  custom_setting {
+    id: "base_zip_dir"
+    value: "llama8b"
+  }
+  custom_setting {
+    id: "config_file"
+    value: "file_config_8b.json"
+  }
+}
+
+benchmark_setting {
+  benchmark_id: "llm-8b-instruct"
+  framework: "ENN"
+  delegate_choice: {
+    delegate_name: "ENN_NPU"
+    accelerator_name: "samsung_npu"
+    accelerator_desc: "NPU"
+    model_file: {
+      model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_0_3/samsung/exynos2700/llama8b.zip"
+      model_checksum: "2da2b66a55c179d75ad2a4a11bc25c52"
+    }
+    model_file: {
+      model_path: "https://mobile.mlcommons-storage.org/app-resources/datasets/v6_0/llama3_1b.spm.model"
+      model_checksum: "2ad260fc18b965ce16006d76c9327082"
+    }
+  }
+  delegate_selected: "ENN_NPU"
+  custom_setting {
+    id: "pipeline"
+    value: "LLMPipeline"
+  }
+  custom_setting {
+    id: "tokenizer_filename"
+    value: "llama3_1b.spm.model"
+  }
+  custom_setting {
+    id: "scenario"
+    value: "mmlu"
+  }
+  custom_setting {
+    id: "base_zip_dir"
+    value: "llama8b"
+  }
+  custom_setting {
+    id: "config_file"
+    value: "file_config_8b.json"
+  }
+}
