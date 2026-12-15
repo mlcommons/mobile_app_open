@@ -65,20 +65,29 @@ cc_library(
 )
 
 cc_library(
-    name = "genie",
-    srcs = [
-        # Genie core + CPU backend
-        "qairt/" + SNPE_VERSION + "/lib/aarch64-android/libGenie.so",
+    name = "genie_deps",
+    data = [
         "qairt/" + SNPE_VERSION + "/lib/aarch64-android/libQnnGenAiTransformer.so",
         "qairt/" + SNPE_VERSION + "/lib/aarch64-android/libQnnGenAiTransformerModel.so",
-        # HTP/V81 backend (required for QnnHtp device type)
         "qairt/" + SNPE_VERSION + "/lib/aarch64-android/libQnnHtp.so",
+        "qairt/" + SNPE_VERSION + "/lib/aarch64-android/libQnnHtpPrepare.so",
         "qairt/" + SNPE_VERSION + "/lib/aarch64-android/libQnnHtpV81Stub.so",
         "qairt/" + SNPE_VERSION + "/lib/aarch64-android/libQnnHtpV81CalculatorStub.so",
         "qairt/" + SNPE_VERSION + "/lib/aarch64-android/libQnnHtpV85Stub.so",
         "qairt/" + SNPE_VERSION + "/lib/aarch64-android/libQnnHtpV85CalculatorStub.so",
         "qairt/" + SNPE_VERSION + "/lib/aarch64-android/libQnnHtpNetRunExtensions.so",
         "qairt/" + SNPE_VERSION + "/lib/aarch64-android/libQnnSystem.so",
+        "qairt/" + SNPE_VERSION + "/lib/hexagon-v81/unsigned/libQnnHtpV81Skel.so",
+        "qairt/" + SNPE_VERSION + "/lib/hexagon-v81/unsigned/libqnnhtpv81.cat",
+        "qairt/" + SNPE_VERSION + "/lib/hexagon-v85/unsigned/libQnnHtpV85Skel.so",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
+    name = "genie",
+    srcs = [
+        "qairt/" + SNPE_VERSION + "/lib/aarch64-android/libGenie.so",
     ],
     hdrs = glob([
         "qairt/" + SNPE_VERSION + "/include/Genie/**/*.h",
@@ -87,10 +96,7 @@ cc_library(
         "-I" + "qairt/" + SNPE_VERSION + "/include/Genie",
     ],
     data = [
-        # Hexagon DSP binaries — not aarch64, cannot be linked, deployed to device via ADSP path
-        "qairt/" + SNPE_VERSION + "/lib/hexagon-v81/unsigned/libQnnHtpV81Skel.so",
-        "qairt/" + SNPE_VERSION + "/lib/hexagon-v81/unsigned/libqnnhtpv81.cat",
-        "qairt/" + SNPE_VERSION + "/lib/hexagon-v85/unsigned/libQnnHtpV85Skel.so",
+        ":genie_deps",
     ],
     visibility = ["//visibility:public"],
 )
