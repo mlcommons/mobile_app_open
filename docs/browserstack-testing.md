@@ -47,8 +47,8 @@ curl -u "$BROWSERSTACK_CREDENTIALS" \
 BROWSERSTACK_PROJECT=mobile_app_open \
 BROWSERSTACK_APP=test-main.apk \
 BROWSERSTACK_TEST_SUITE=test-helper.apk \
-BROWSERSTACK_BUILD_TAG="Samsung Galaxy S24-14.0" \
-BROWSERSTACK_DEVICES='["Samsung Galaxy S24-14.0"]' \
+BROWSERSTACK_BUILD_TAG="Samsung Galaxy S24-16.0" \
+BROWSERSTACK_DEVICES='["Samsung Galaxy S24-16.0"]' \
 BROWSERSTACK_LOGS_DIR=/tmp/browserstack-device-logs \
 bash .github/workflows/scripts/browserstack-app-automate.sh
 ```
@@ -93,8 +93,8 @@ curl -u "$BROWSERSTACK_CREDENTIALS" \
 BROWSERSTACK_PLATFORM=ios \
 BROWSERSTACK_PROJECT=mobile_app_open \
 BROWSERSTACK_TEST_PACKAGE=ios_tests.zip \
-BROWSERSTACK_BUILD_TAG="iPhone 16 Pro-18" \
-BROWSERSTACK_DEVICES='["iPhone 16 Pro-18"]' \
+BROWSERSTACK_BUILD_TAG="iPhone 18 Pro-27" \
+BROWSERSTACK_DEVICES='["iPhone 18 Pro-27"]' \
 BROWSERSTACK_LOGS_DIR=/tmp/browserstack-device-logs \
 bash .github/workflows/scripts/browserstack-app-automate.sh
 ```
@@ -110,7 +110,7 @@ bash .github/workflows/scripts/browserstack-app-automate.sh
 | `BROWSERSTACK_TEST_SUITE` | Yes | Android | Custom ID of the uploaded test suite |
 | `BROWSERSTACK_TEST_PACKAGE` | Yes | iOS | Custom ID of the uploaded test package |
 | `BROWSERSTACK_BUILD_TAG` | Yes | Both | Tag for identifying the build |
-| `BROWSERSTACK_DEVICES` | Yes | Both | JSON array of device strings, e.g. `'["iPhone 16 Pro-18"]'` |
+| `BROWSERSTACK_DEVICES` | Yes | Both | JSON array of device strings, e.g. `'["iPhone 18 Pro-27"]'` |
 | `BROWSERSTACK_LOGS_DIR` | No | Both | Directory to download device logs to |
 | `BROWSERSTACK_SEAT_WAIT_TIMEOUT` | No | Both | Seconds to wait for a free session before giving up (default `10800`). Used by `browserstack-wait-for-seat.sh` |
 | `BROWSERSTACK_SEAT_POLL_INTERVAL` | No | Both | Seconds between checks for a free session (default `30`). Used by `browserstack-wait-for-seat.sh` |
