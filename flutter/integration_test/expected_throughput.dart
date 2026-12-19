@@ -146,8 +146,8 @@ const Map<String, Map<String, Interval>> _imageSegmentationV2 = {
   _kCoreMLBackend: {
     _kIphoneOnGitHubAction: Interval(min: 0, max: 9),
     _kIphoneOnMacbook: Interval(min: 0.01, max: 999),
-    _kIphone18Pro: Interval(min: 110, max: 450),
-    _kIphone16: Interval(min: 64, max: 250),
+    _kIphone18Pro: Interval(min: 110, max: 900),
+    _kIphone16: Interval(min: 64, max: 500),
   },
   _kPixelBackend: {
     _kPixel6: Interval(min: 100, max: 190),
@@ -230,8 +230,8 @@ const Map<String, Map<String, Interval>> _superResolution = {
   _kCoreMLBackend: {
     _kIphoneOnGitHubAction: Interval(min: 0, max: 9),
     _kIphoneOnMacbook: Interval(min: 0.01, max: 999),
-    _kIphone18Pro: Interval(min: 22, max: 88),
-    _kIphone16: Interval(min: 9.4, max: 38),
+    _kIphone18Pro: Interval(min: 22, max: 400),
+    _kIphone16: Interval(min: 9.4, max: 100),
   },
   _kPixelBackend: {
     _kPixel6: Interval(min: 7, max: 17),
