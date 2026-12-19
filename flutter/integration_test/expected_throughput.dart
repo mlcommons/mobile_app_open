@@ -61,7 +61,7 @@ const Map<String, Map<String, Interval>> _imageClassificationV2 = {
   },
   _kCoreMLBackend: {
     _kIphoneOnGitHubAction: Interval(min: 0, max: 29),
-    _kIphoneOnMacbook: Interval(min: 0.01, max: 999),
+    _kIphoneOnMacbook: Interval(min: 0.01, max: 2000),
     _kIphone18Pro: Interval(min: 250, max: 2000),
     _kIphone16: Interval(min: 240, max: 980),
   },
@@ -103,7 +103,7 @@ const Map<String, Map<String, Interval>> _objectDetection = {
   },
   _kCoreMLBackend: {
     _kIphoneOnGitHubAction: Interval(min: 0, max: 9),
-    _kIphoneOnMacbook: Interval(min: 0.01, max: 999),
+    _kIphoneOnMacbook: Interval(min: 0.01, max: 2000),
     _kIphone18Pro: Interval(min: 630, max: 2500),
     _kIphone16: Interval(min: 410, max: 1650),
   },
@@ -146,8 +146,8 @@ const Map<String, Map<String, Interval>> _imageSegmentationV2 = {
   _kCoreMLBackend: {
     _kIphoneOnGitHubAction: Interval(min: 0, max: 9),
     _kIphoneOnMacbook: Interval(min: 0.01, max: 999),
-    _kIphone18Pro: Interval(min: 110, max: 450),
-    _kIphone16: Interval(min: 64, max: 250),
+    _kIphone18Pro: Interval(min: 110, max: 900),
+    _kIphone16: Interval(min: 64, max: 500),
   },
   _kPixelBackend: {
     _kPixel6: Interval(min: 100, max: 190),
@@ -230,8 +230,8 @@ const Map<String, Map<String, Interval>> _superResolution = {
   _kCoreMLBackend: {
     _kIphoneOnGitHubAction: Interval(min: 0, max: 9),
     _kIphoneOnMacbook: Interval(min: 0.01, max: 999),
-    _kIphone18Pro: Interval(min: 22, max: 88),
-    _kIphone16: Interval(min: 9.4, max: 38),
+    _kIphone18Pro: Interval(min: 22, max: 400),
+    _kIphone16: Interval(min: 9.4, max: 100),
   },
   _kPixelBackend: {
     _kPixel6: Interval(min: 7, max: 17),
@@ -314,7 +314,7 @@ const Map<String, Map<String, Interval>> _imageClassificationOfflineV2 = {
   },
   _kCoreMLBackend: {
     _kIphoneOnGitHubAction: Interval(min: 0, max: 25),
-    _kIphoneOnMacbook: Interval(min: 0.01, max: 999),
+    _kIphoneOnMacbook: Interval(min: 0.01, max: 1200),
     _kIphone18Pro: Interval(min: 270, max: 2200),
     _kIphone16: Interval(min: 270, max: 1080),
   },
