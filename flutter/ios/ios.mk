@@ -27,6 +27,8 @@ flutter_ios_fw_dir=flutter/ios/frameworks
 # with that exact name, so the name has to survive the move.
 flutter_ios_metal_fw_name=LiteRtMetalAccelerator
 flutter_ios_metal_fw_dir=${flutter_ios_fw_dir}/${flutter_ios_metal_fw_name}.framework
+flutter_ios_coreai_fw_name=LiteRtDispatch_AppleCoreAI
+flutter_ios_coreai_fw_dir=${flutter_ios_fw_dir}/${flutter_ios_coreai_fw_name}.framework
 
 .PHONY: flutter/ios/clean
 flutter/ios/clean:
@@ -81,6 +83,30 @@ flutter/ios/libs:
 		"<key>MinimumOSVersion</key><string>$$minos</string>" \
 		'</dict>' \
 		'</plist>' > ${flutter_ios_metal_fw_dir}/Info.plist
+	@# Wrap libLiteRtDispatch_AppleCoreAI.dylib in a framework bundle the same way
+	@# so LiteRT can dlopen it via kDispatchLibraryDir on iOS 27.0+.
+	rm -rf ${flutter_ios_coreai_fw_dir}
+	mkdir -p ${flutter_ios_coreai_fw_dir}
+	cp -f ${backend_litert_ios_coreai_file} ${flutter_ios_coreai_fw_dir}/
+	minos=$$(vtool -show-build ${backend_litert_ios_coreai_file} | awk '/minos/ {print $$2; exit}'); \
+	[ -n "$$minos" ] || { echo "no LC_BUILD_VERSION minos in ${backend_litert_ios_coreai_file}"; exit 1; }; \
+	printf '%s\n' \
+		'<?xml version="1.0" encoding="UTF-8"?>' \
+		'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+		'<plist version="1.0">' \
+		'<dict>' \
+		'<key>CFBundleDevelopmentRegion</key><string>en</string>' \
+		'<key>CFBundleExecutable</key><string>${backend_litert_ios_coreai_bin_filename}</string>' \
+		'<key>CFBundleIdentifier</key><string>org.mlcommons.litert.applecoreai</string>' \
+		'<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>' \
+		'<key>CFBundleName</key><string>${flutter_ios_coreai_fw_name}</string>' \
+		'<key>CFBundlePackageType</key><string>FMWK</string>' \
+		'<key>CFBundleShortVersionString</key><string>${backend_litert_version}</string>' \
+		'<key>CFBundleVersion</key><string>${backend_litert_version}</string>' \
+		'<key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>' \
+		"<key>MinimumOSVersion</key><string>$$minos</string>" \
+		'</dict>' \
+		'</plist>' > ${flutter_ios_coreai_fw_dir}/Info.plist
 
 flutter/ios/release: flutter/check-release-env flutter/ios flutter/prepare flutter/ios/ipa
 

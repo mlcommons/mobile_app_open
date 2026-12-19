@@ -18,6 +18,9 @@ limitations under the License.
 #include "stable_diffusion_pipeline.h"
 
 #if defined(__APPLE__)
+#include "apple_support.h"
+#include "flutter/cpp/proto/backend_setting.pb.h"
+#include "google/protobuf/text_format.h"
 #include "litert_settings_apple.h"
 #elif defined(__ANDROID__)
 #include "litert_settings_android.h"
@@ -28,6 +31,40 @@ extern "C" {
 #endif  // __cplusplus
 
 std::unique_ptr<Pipeline> pipeline;
+
+#if defined(__APPLE__)
+// Strip CoreAI delegate choices when the OS (< 27.0) or runtime does not have
+// libLiteRtDispatch_AppleCoreAI.dylib available, so older devices fall back
+// cleanly to Metal/CPU.
+static const std::string &GetFilteredAppleSettings() {
+  static const std::string filtered = []() -> std::string {
+    if (IsAppleCoreAiSupported() && !GetAppleDispatchLibraryDir().empty()) {
+      return litert_settings_apple;
+    }
+    mlperf::mobile::BackendSetting parsed;
+    if (!google::protobuf::TextFormat::ParseFromString(litert_settings_apple,
+                                                       &parsed)) {
+      LOG(WARNING) << "Failed to parse litert_settings_apple; returning raw";
+      return litert_settings_apple;
+    }
+    for (auto &bs : *parsed.mutable_benchmark_setting()) {
+      auto *choices = bs.mutable_delegate_choice();
+      for (int i = choices->size() - 1; i >= 0; --i) {
+        if (choices->Get(i).delegate_name() == "CoreAI") {
+          choices->DeleteSubrange(i, 1);
+        }
+      }
+      if (bs.delegate_selected() == "CoreAI") {
+        bs.set_delegate_selected("Metal");
+      }
+    }
+    std::string out;
+    google::protobuf::TextFormat::PrintToString(parsed, &out);
+    return out;
+  }();
+  return filtered;
+}
+#endif
 
 // This backend supports Android and Apple (iOS). The llm-* benchmarks run on
 // the LiteRT CompiledModel LLM pipeline, stable_diffusion runs on the
@@ -41,7 +78,7 @@ bool mlperf_backend_matches_hardware(const char **not_allowed_message,
                                      const mlperf_device_info_t *device_info) {
   *not_allowed_message = nullptr;
 #if defined(__APPLE__)
-  *settings = litert_settings_apple.c_str();
+  *settings = GetFilteredAppleSettings().c_str();
   LOG(INFO) << "LiteRT backend matches hardware";
   return true;
 #elif defined(__ANDROID__)

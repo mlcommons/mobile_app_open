@@ -41,6 +41,9 @@ limitations under the License.
 #include "litert/cc/litert_model.h"
 #include "litert/cc/litert_options.h"
 #include "litert/cc/litert_tensor_buffer.h"
+#if defined(__APPLE__)
+#include "litert/cc/options/litert_apple_coreai_options.h"
+#endif
 #include "litert_env.h"
 #include "thread_pool.h"
 
@@ -52,7 +55,10 @@ constexpr char kDelegateGpu[] = "GPU";
 // The Apple settings name the GPU choice after the accelerator that serves it,
 // the same way the TFLite backend's iOS settings do.
 constexpr char kDelegateMetal[] = "Metal";
+constexpr char kDelegateCoreAi[] = "CoreAI";
 #endif
+
+enum class Accelerator { kCpu, kGpu, kNpu };
 
 // The vision/NLP models expose a single (default) signature.
 constexpr size_t kSignatureIndex = 0;
@@ -227,7 +233,7 @@ bool ReadTensorSizes(LiteRTBackendData *backend_data) {
 // on another accelerator.
 bool BuildShards(LiteRTBackendData *backend_data, const char *model_path,
                  const std::vector<std::vector<int>> &input_resizes,
-                 bool use_gpu, int num_threads) {
+                 Accelerator accel, int num_threads) {
   backend_data->shards.clear();
   for (int k = 0; k < backend_data->shards_num; ++k) {
     auto options = litert::Options::Create();
@@ -235,7 +241,29 @@ bool BuildShards(LiteRTBackendData *backend_data, const char *model_path,
       LOG(ERROR) << "Options::Create failed";
       return false;
     }
-    if (use_gpu) {
+    if (accel == Accelerator::kNpu) {
+#if defined(__APPLE__)
+      options->SetHardwareAccelerators(litert::HwAccelerators::kNpu |
+                                       litert::HwAccelerators::kCpu);
+      auto coreai_options =
+          options->GetOptions<litert::apple_coreai::AppleCoreAiOptions>();
+      if (coreai_options) {
+        auto cu = coreai_options->SetComputeUnit(
+            litert::apple_coreai::AppleCoreAiOptions::ComputeUnit::
+                kNeuralEngine);
+        if (!cu) {
+          LOG(WARNING) << "SetComputeUnit(kNeuralEngine) failed: "
+                       << cu.Error().Message();
+        }
+      } else {
+        LOG(WARNING) << "GetOptions<AppleCoreAiOptions>() failed: "
+                     << coreai_options.Error().Message();
+      }
+#else
+      options->SetHardwareAccelerators(litert::HwAccelerators::kNpu |
+                                       litert::HwAccelerators::kCpu);
+#endif
+    } else if (accel == Accelerator::kGpu) {
       // CPU stays in the set so ops the GPU cannot take fall back per-op
       // instead of failing compilation outright.
       options->SetHardwareAccelerators(litert::HwAccelerators::kGpu |
@@ -254,7 +282,10 @@ bool BuildShards(LiteRTBackendData *backend_data, const char *model_path,
     auto compiled = litert::CompiledModel::Create(
         *backend_data->env, std::string(model_path), *options);
     if (!compiled) {
-      LOG(ERROR) << "CompiledModel::Create (" << (use_gpu ? "GPU" : "CPU")
+      const char *accel_name = accel == Accelerator::kNpu
+                                   ? "NPU"
+                                   : (accel == Accelerator::kGpu ? "GPU" : "CPU");
+      LOG(ERROR) << "CompiledModel::Create (" << accel_name
                  << ") failed: " << compiled.Error().Message();
       backend_data->shards.clear();
       return false;
@@ -408,48 +439,72 @@ mlperf_backend_ptr_t SingleModelPipeline::backend_create(
     return nullptr;
   }
 
-  bool use_gpu = strcmp(configs->delegate_selected, kDelegateGpu) == 0;
+  Accelerator accel = Accelerator::kCpu;
+  if (strcmp(configs->delegate_selected, kDelegateGpu) == 0) {
+    accel = Accelerator::kGpu;
 #if defined(__APPLE__)
-  use_gpu = use_gpu || strcmp(configs->delegate_selected, kDelegateMetal) == 0;
+  } else if (strcmp(configs->delegate_selected, kDelegateMetal) == 0) {
+    accel = Accelerator::kGpu;
+  } else if (strcmp(configs->delegate_selected, kDelegateCoreAi) == 0) {
+    accel = Accelerator::kNpu;
 #endif
-  // Report an unrecognized selection before any platform downgrade below, so a
-  // valid choice that we deliberately fall back from is not logged as unknown.
-  if (!use_gpu && strcmp(configs->delegate_selected, kDelegateCpu) != 0) {
+  } else if (strcmp(configs->delegate_selected, kDelegateCpu) != 0) {
+    // Report an unrecognized selection before any platform downgrade below, so
+    // a valid choice that we deliberately fall back from is not logged as
+    // unknown.
     LOG(ERROR) << "Unknown delegate_selected: " << configs->delegate_selected
                << "; using the CPU accelerator";
   }
 #if __ANDROID__
-  if (use_gpu && IsEmulator()) {
+  if (accel == Accelerator::kGpu && IsEmulator()) {
     LOG(INFO) << "Emulator detected, using the CPU accelerator";
-    use_gpu = false;
+    accel = Accelerator::kCpu;
   }
 #elif defined(__APPLE__) && TARGET_OS_SIMULATOR
-  // Only the ios_arm64 (device) slice of the Metal accelerator is downloaded by
-  // litert_backend.mk, so there is nothing for the simulator to dlopen.
-  if (use_gpu) {
+  // Only the ios_arm64 (device) slices of the Metal and CoreAI plugins are
+  // downloaded by litert_backend.mk, so there is nothing for the simulator to
+  // dlopen.
+  if (accel != Accelerator::kCpu) {
     LOG(INFO) << "Simulator detected, using the CPU accelerator";
-    use_gpu = false;
+    accel = Accelerator::kCpu;
+  }
+#elif defined(__APPLE__)
+  if (accel == Accelerator::kNpu &&
+      (!IsAppleCoreAiSupported() || GetAppleDispatchLibraryDir().empty())) {
+    LOG(WARNING) << "Apple CoreAI is unavailable on this device/runtime; "
+                    "falling back to CPU";
+    accel = Accelerator::kCpu;
   }
 #endif
 
-  if (use_gpu && backend_data->shards_num > 1) {
+  if (accel == Accelerator::kGpu && backend_data->shards_num > 1) {
     // Two shards Run() concurrently in issue_query; on the shared LiteRT GPU
     // context that deadlocks (observed on Pixel 10 Pro). Batched GPU
     // benchmarks should set shards_num to 1 and rely on the batch resize.
     LOG(WARNING) << "shards_num=" << backend_data->shards_num
                  << " with the GPU accelerator may deadlock";
   }
-  if (use_gpu && !BuildShards(backend_data, model_path, input_resizes,
-                              /*use_gpu=*/true, num_threads)) {
-    LOG(WARNING) << "GPU compilation failed; falling back to CPU";
-    use_gpu = false;
+  if (accel == Accelerator::kNpu &&
+      !BuildShards(backend_data, model_path, input_resizes, Accelerator::kNpu,
+                   num_threads)) {
+    LOG(WARNING) << "CoreAI NPU compilation failed; falling back to CPU";
+    accel = Accelerator::kCpu;
   }
-  if (!use_gpu && !BuildShards(backend_data, model_path, input_resizes,
-                               /*use_gpu=*/false, num_threads)) {
+  if (accel == Accelerator::kGpu &&
+      !BuildShards(backend_data, model_path, input_resizes, Accelerator::kGpu,
+                   num_threads)) {
+    LOG(WARNING) << "GPU compilation failed; falling back to CPU";
+    accel = Accelerator::kCpu;
+  }
+  if (accel == Accelerator::kCpu &&
+      !BuildShards(backend_data, model_path, input_resizes, Accelerator::kCpu,
+                   num_threads)) {
     backend_delete(backend_data);
     return nullptr;
   }
-  backend_data->accelerator = use_gpu ? "GPU" : "CPU";
+  backend_data->accelerator =
+      accel == Accelerator::kNpu ? "CoreAI"
+                                 : (accel == Accelerator::kGpu ? "GPU" : "CPU");
 
   return backend_data;
 }

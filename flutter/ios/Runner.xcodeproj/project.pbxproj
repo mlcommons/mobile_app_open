@@ -23,6 +23,7 @@
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
+		A1B2C3D4E5F60718293A4B5C /* LiteRtDispatch_AppleCoreAI.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = F1E2D3C4B5A69788796A5B4C /* LiteRtDispatch_AppleCoreAI.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		B15759E8DDB51D55A76C8E4A /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = 86DDD3807F94AF27EFD6D6AF /* GoogleService-Info.plist */; };
 		BD6EDD1F2884143500106593 /* libcoremlbackend.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = BD6EDD1E2884143500106593 /* libcoremlbackend.xcframework */; };
 		BD6EDD202884143500106593 /* libcoremlbackend.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = BD6EDD1E2884143500106593 /* libcoremlbackend.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
@@ -51,6 +52,7 @@
 				19C1345F2878151A00263A48 /* libtflitebackend.xcframework in Embed Frameworks */,
 				022193EFD2A6FAE8C1871FE5 /* liblitertbackend.xcframework in Embed Frameworks */,
 				28A44D9888F85147505E7FAF /* LiteRtMetalAccelerator.framework in Embed Frameworks */,
+				A1B2C3D4E5F60718293A4B5C /* LiteRtDispatch_AppleCoreAI.framework in Embed Frameworks */,
 				19C134542876922700263A48 /* backend_bridge_fw.xcframework in Embed Frameworks */,
 			);
 			name = "Embed Frameworks";
@@ -95,6 +97,7 @@
 		BD6EDD1E2884143500106593 /* libcoremlbackend.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = libcoremlbackend.xcframework; path = frameworks/libcoremlbackend.xcframework; sourceTree = "<group>"; };
 		C225CCAFF2C9DB0836BBE358 /* Pods-Runner.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.debug.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.debug.xcconfig"; sourceTree = "<group>"; };
 		E8EF4D7B34CC3D1FBA66853A /* Pods_RunnerTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_RunnerTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		F1E2D3C4B5A69788796A5B4C /* LiteRtDispatch_AppleCoreAI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = LiteRtDispatch_AppleCoreAI.framework; path = frameworks/LiteRtDispatch_AppleCoreAI.framework; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -130,6 +133,7 @@
 				19C1345D2878151A00263A48 /* libtflitebackend.xcframework */,
 				A63163BAEACD40DF0640E1BC /* liblitertbackend.xcframework */,
 				B30623E31D389AC786037A26 /* LiteRtMetalAccelerator.framework */,
+				F1E2D3C4B5A69788796A5B4C /* LiteRtDispatch_AppleCoreAI.framework */,
 				19C134592876A70900263A48 /* ios.mk */,
 				19C1344F2876919E00263A48 /* backend_bridge_fw.xcframework */,
 				19C1344E2876918E00263A48 /* frameworks */,
@@ -543,7 +547,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 2;
-				DEVELOPMENT_TEAM = 77W5XXV5DN;
+				DEVELOPMENT_TEAM = PG35EX39B6;
 				ENABLE_BITCODE = NO;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
@@ -560,7 +564,7 @@
 					"$(PROJECT_DIR)/Flutter",
 				);
 				MARKETING_VERSION = 2.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.mlcommons.inference;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.mlcommons.inference-mtk";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
@@ -781,7 +785,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 2;
-				DEVELOPMENT_TEAM = 77W5XXV5DN;
+				DEVELOPMENT_TEAM = PG35EX39B6;
 				ENABLE_BITCODE = NO;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
@@ -798,7 +802,7 @@
 					"$(PROJECT_DIR)/Flutter",
 				);
 				MARKETING_VERSION = 2.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.mlcommons.inference;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.mlcommons.inference-mtk";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
@@ -820,7 +824,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 2;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				DEVELOPMENT_TEAM = 77W5XXV5DN;
+				DEVELOPMENT_TEAM = PG35EX39B6;
 				ENABLE_BITCODE = NO;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
@@ -837,7 +841,7 @@
 					"$(PROJECT_DIR)/Flutter",
 				);
 				MARKETING_VERSION = 2.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.mlcommons.inference;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.mlcommons.inference-mtk";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";

@@ -22,7 +22,9 @@ limitations under the License.
 #include <malloc/malloc.h>
 #include <os/log.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 
+#include <cstdlib>
 #include <string>
 
 #if TARGET_OS_IPHONE
@@ -157,6 +159,59 @@ inline std::string GetAppleRuntimeLibraryDir() {
   LOG(WARNING) << kAcceleratorName << " not found near " << info.dli_fname
                << "; the Metal accelerator is unavailable and the pipeline "
                   "falls back to CPU";
+  return "";
+}
+
+// Returns true on Apple Silicon devices running macOS 27.0+ or iOS 27.0+,
+// where Apple's CoreAI framework is available for LiteRT's NPU dispatch plugin.
+// Uses sysctlbyname so this header stays pure C++ (no ObjC++ required).
+inline bool IsAppleCoreAiSupported() {
+#if TARGET_OS_SIMULATOR
+  return false;
+#elif defined(__arm64__)
+  char version[64] = {};
+  size_t len = sizeof(version) - 1;
+  if (sysctlbyname("kern.osproductversion", version, &len, nullptr, 0) != 0) {
+    return false;
+  }
+  const int major = std::atoi(version);
+  return major >= 27;
+#else
+  return false;
+#endif
+}
+
+// Returns the directory holding libLiteRtDispatch_AppleCoreAI.dylib inside the
+// app bundle (or next to the backend binary for macOS CLI runs), or an empty
+// string when unavailable. Mirrors GetAppleRuntimeLibraryDir().
+inline std::string GetAppleDispatchLibraryDir() {
+  static constexpr char kDispatchName[] = "libLiteRtDispatch_AppleCoreAI.dylib";
+  static constexpr char kDispatchFramework[] =
+      "LiteRtDispatch_AppleCoreAI.framework";
+
+  Dl_info info;
+  if (dladdr(reinterpret_cast<const void*>(&GetAppleDispatchLibraryDir),
+             &info) == 0 ||
+      info.dli_fname == nullptr) {
+    LOG(WARNING) << "dladdr failed to locate the LiteRT backend binary; the "
+                    "CoreAI dispatch library will not be loaded";
+    return "";
+  }
+
+  std::string dir = litert_apple::DirName(std::string(info.dli_fname));
+  for (int level = 0; level < 2 && !dir.empty(); ++level) {
+    const std::string candidates[] = {dir, dir + "/" + kDispatchFramework};
+    for (const std::string& candidate : candidates) {
+      if (litert_apple::FileExists(candidate + "/" + kDispatchName)) {
+        LOG(INFO) << "LiteRT CoreAI dispatch library dir: " << candidate;
+        return candidate;
+      }
+    }
+    dir = litert_apple::DirName(dir);
+  }
+
+  LOG(WARNING) << kDispatchName << " not found near " << info.dli_fname
+               << "; the CoreAI dispatch library is unavailable";
   return "";
 }
 

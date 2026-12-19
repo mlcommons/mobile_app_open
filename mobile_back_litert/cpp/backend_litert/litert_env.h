@@ -56,23 +56,35 @@ limitations under the License.
 // pipelines share it so the platform-conditional setup stays in one place.
 //
 // On Apple the GPU (Metal) accelerator is dlopened from the runtime library
-// directory, which has to be passed explicitly; see apple_support.h. Everywhere
-// else LiteRT uses its default library search, so no options are needed.
+// directory and the CoreAI (ANE) dispatch plugin from the dispatch library
+// directory; both have to be passed explicitly; see apple_support.h.
+// Everywhere else LiteRT uses its default library search, so no options are
+// needed.
 inline litert::Expected<litert::Environment> CreateLiteRtEnvironment() {
 #if defined(__APPLE__)
+  std::vector<litert::EnvironmentOptions::Option> env_options;
   const std::string runtime_library_dir = GetAppleRuntimeLibraryDir();
   if (!runtime_library_dir.empty()) {
-    const std::vector<litert::EnvironmentOptions::Option> env_options = {
+    env_options.push_back(
         {litert::EnvironmentOptions::Tag::kRuntimeLibraryDir,
-         runtime_library_dir.c_str()}};
+         runtime_library_dir.c_str()});
+  }
+  const std::string dispatch_library_dir =
+      IsAppleCoreAiSupported() ? GetAppleDispatchLibraryDir() : "";
+  if (!dispatch_library_dir.empty()) {
+    env_options.push_back(
+        {litert::EnvironmentOptions::Tag::kDispatchLibraryDir,
+         dispatch_library_dir.c_str()});
+  }
+  if (!env_options.empty()) {
     auto env = litert::Environment::Create(litert::EnvironmentOptions(
         litert::Span<const litert::EnvironmentOptions::Option>(
             env_options.data(), env_options.size())));
     if (env) return env;
-    // The directory is only a hint for the accelerator loader, so never fail
-    // the backend over it: without it the compile falls back to CPU.
-    LOG(WARNING) << "Environment::Create with a runtime library dir failed; "
-                 << "retrying without it";
+    // The directories are only hints for the accelerator/dispatch loaders, so
+    // never fail the backend over them: without them the compile falls back.
+    LOG(WARNING) << "Environment::Create with Apple library dirs failed; "
+                 << "retrying without them";
   }
 #endif
   return litert::Environment::Create({});

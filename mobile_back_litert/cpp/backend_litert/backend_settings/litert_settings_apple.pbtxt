@@ -57,6 +57,15 @@ benchmark_setting {
       model_checksum: "b57cc2a027607c3b36873a15ace84acb"
     }
   }
+  delegate_choice: {
+    delegate_name: "CoreAI"
+    accelerator_name: "npu"
+    accelerator_desc: "Apple CoreAI (ANE)"
+    model_file: {
+      model_path: "local:///litert/MobileNetV4-Conv-Large-fp32_coreai.tflite"
+      model_checksum: "a7ff96238e040bb642626c58c6250ffc"
+    }
+  }
   delegate_selected: "Metal"
 }
 
@@ -153,6 +162,15 @@ benchmark_setting {
       model_checksum: "672240427c1f3dc33baf2facacd9631f"
     }
   }
+  delegate_choice: {
+    delegate_name: "CoreAI"
+    accelerator_name: "npu"
+    accelerator_desc: "Apple CoreAI (ANE)"
+    model_file: {
+      model_path: "local:///litert/edsr_f32b5_fp32_coreai.tflite"
+      model_checksum: "90c677975c6bee5ce0d81dc351e44e95"
+    }
+  }
   delegate_selected: "Metal"
 }
 
@@ -176,6 +194,16 @@ benchmark_setting {
     model_file: {
       model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v4_0/tflite/MobileNetV4-Conv-Large-fp32.tflite"
       model_checksum: "b57cc2a027607c3b36873a15ace84acb"
+    }
+    batch_size: 2
+  }
+  delegate_choice: {
+    delegate_name: "CoreAI"
+    accelerator_name: "npu"
+    accelerator_desc: "Apple CoreAI (ANE)"
+    model_file: {
+      model_path: "local:///litert/MobileNetV4-Conv-Large-fp32_b2_coreai.tflite"
+      model_checksum: "ff87cea687bae33bbb4d8f7641819bb8"
     }
     batch_size: 2
   }

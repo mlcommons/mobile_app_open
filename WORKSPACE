@@ -144,6 +144,24 @@ http_archive(
 )
 
 http_archive(
+    name = "SafeInt",
+    build_file_content = """
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+cc_library(
+    name = "SafeInt",
+    hdrs = ["SafeInt.hpp"],
+    includes = ["."],
+    visibility = ["//visibility:public"],
+)
+""",
+    strip_prefix = "SafeInt-72f0745e26091af6d1186fd91426377f16688ba7",
+    urls = [
+        "https://github.com/dcleblanc/SafeInt/archive/72f0745e26091af6d1186fd91426377f16688ba7.tar.gz",
+    ],
+)
+
+http_archive(
     name = "litert",
     patch_args = ["-p1"],
     patches = [
@@ -154,10 +172,10 @@ http_archive(
         "//:patches/litert_ml_drift_oss_build.patch",
         "//:patches/litert_eigen_ios.patch",
     ],
-    sha256 = "df96798c30ada6f27b357b19601b345db5c3c5c331e73d8520c0ccafb2e94def",
-    strip_prefix = "LiteRT-2.3.2",
+    sha256 = "673186b396949f603680fbb84842afad0ad6bfe5017a679ffe4d981141b927b8",
+    strip_prefix = "LiteRT-2.5.0",
     urls = [
-        "https://github.com/google-ai-edge/LiteRT/archive/v2.3.2.tar.gz",
+        "https://github.com/google-ai-edge/LiteRT/archive/v2.5.0.tar.gz",
     ],
 )
 

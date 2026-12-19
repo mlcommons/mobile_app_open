@@ -22,20 +22,41 @@
 # LiteRT next to a newer runtime -- and the two do not load together: a 2.2.0
 # dylib will not load into a 2.1.5 runtime, nor the reverse. Bumping the
 # version therefore has to change the cache path as well as the URL.
-backend_litert_version=2.2.0
+backend_litert_version=2.5.0
 backend_litert_bins_dir=output/litert-bins/${backend_litert_version}
 
-# The Metal accelerator is a prebuilt dylib that the Xcode project embeds
-# unconditionally (it is dlopened at runtime, never linked), so it has to be
-# downloaded for every iOS build, even with WITH_LITERT=0 where only the dummy
-# backend is bundled.
+# The Metal accelerator and Apple CoreAI dispatch library are prebuilt dylibs
+# that the Xcode project embeds (dlopened at runtime, never linked), so they
+# are downloaded for every iOS build, even with WITH_LITERT=0 where only the
+# dummy backend is bundled.
 backend_litert_ios_bin_filename=libLiteRtMetalAccelerator.dylib
 backend_litert_ios_bins_url=https://storage.googleapis.com/litert/binaries/${backend_litert_version}/ios_arm64/${backend_litert_ios_bin_filename}
-backend_litert_ios_file=${backend_litert_bins_dir}/${backend_litert_ios_bin_filename}
-backend_litert_ios_lib_deps= mkdir -p ${backend_litert_bins_dir} && \
+backend_litert_ios_file=${backend_litert_bins_dir}/ios_arm64/${backend_litert_ios_bin_filename}
+
+backend_litert_ios_coreai_bin_filename=libLiteRtDispatch_AppleCoreAI.dylib
+backend_litert_ios_coreai_bins_url=https://storage.googleapis.com/litert/binaries/${backend_litert_version}/ios_arm64/${backend_litert_ios_coreai_bin_filename}
+backend_litert_ios_coreai_file=${backend_litert_bins_dir}/ios_arm64/${backend_litert_ios_coreai_bin_filename}
+
+backend_litert_macos_metal_bins_url=https://storage.googleapis.com/litert/binaries/${backend_litert_version}/macos_arm64/${backend_litert_ios_bin_filename}
+backend_litert_macos_metal_file=${backend_litert_bins_dir}/macos_arm64/${backend_litert_ios_bin_filename}
+backend_litert_macos_coreai_bins_url=https://storage.googleapis.com/litert/binaries/${backend_litert_version}/macos_arm64/${backend_litert_ios_coreai_bin_filename}
+backend_litert_macos_coreai_file=${backend_litert_bins_dir}/macos_arm64/${backend_litert_ios_coreai_bin_filename}
+
+backend_litert_ios_lib_deps= mkdir -p ${backend_litert_bins_dir} ${backend_litert_bins_dir}/ios_arm64 && \
                              { [ -s ${backend_litert_ios_file} ] || \
                                curl -fSL --proto '=https' --retry 3 --retry-delay 5 \
-                                    -o ${backend_litert_ios_file} ${backend_litert_ios_bins_url}; }
+                                    -o ${backend_litert_ios_file} ${backend_litert_ios_bins_url}; } && \
+                             { [ -s ${backend_litert_ios_coreai_file} ] || \
+                               curl -fSL --proto '=https' --retry 3 --retry-delay 5 \
+                                    -o ${backend_litert_ios_coreai_file} ${backend_litert_ios_coreai_bins_url}; }
+
+backend_litert_macos_lib_deps= mkdir -p ${backend_litert_bins_dir}/macos_arm64 && \
+                               { [ -s ${backend_litert_macos_metal_file} ] || \
+                                 curl -fSL --proto '=https' --retry 3 --retry-delay 5 \
+                                      -o ${backend_litert_macos_metal_file} ${backend_litert_macos_metal_bins_url}; } && \
+                               { [ -s ${backend_litert_macos_coreai_file} ] || \
+                                 curl -fSL --proto '=https' --retry 3 --retry-delay 5 \
+                                      -o ${backend_litert_macos_coreai_file} ${backend_litert_macos_coreai_bins_url}; }
 
 ifeq (${WITH_LITERT},1)
   $(info WITH_LITERT=1)

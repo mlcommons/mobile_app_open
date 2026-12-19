@@ -80,8 +80,10 @@ cc_library(
         ":litert_settings",
         "//flutter/cpp:utils",
         "//flutter/cpp/c:headers",
+        "//flutter/cpp/proto:mlperf_task_cc_proto",
         "@com_google_absl//absl/log",
         "@com_google_absl//absl/types:span",
+        "@com_google_protobuf//:protobuf",
         "@litert//litert/c:litert_environment",
         "@litert//litert/c:litert_environment_options",
         "@litert//litert/c:litert_event",
@@ -90,6 +92,7 @@ cc_library(
         "@litert//litert/c/internal:litert_accelerator_registration",
         "@litert//litert/c/internal:litert_external_litert_buffer_context",
         "@litert//litert/c/internal:litert_tensor_buffer_registry",
+        "@litert//litert/c/options:litert_apple_coreai_options",
         "@litert//litert/c/options:litert_cpu_options",
         "@litert//litert/c/options:litert_gpu_options",
         "@litert//litert/cc:litert_compiled_model",
@@ -100,6 +103,7 @@ cc_library(
         "@litert//litert/cc:litert_model",
         "@litert//litert/cc:litert_options",
         "@litert//litert/cc:litert_tensor_buffer",
+        "@litert//litert/cc/options:litert_apple_coreai_options",
     ] + select({
         "@org_tensorflow//tensorflow:android": [
             "@litert//litert/runtime/accelerators/gpu:ml_drift_cl_accelerator",
