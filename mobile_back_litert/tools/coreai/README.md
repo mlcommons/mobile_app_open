@@ -35,10 +35,10 @@ and `libLiteRtDispatch_AppleCoreAI.dylib`.
 ## 2. How to Generate CoreAI Models
 
 ### Prerequisites
-Create a Python 3.11+ virtual environment with LiteRT `2.5.0` and the Apple CoreAI SDK:
+Create a **Python 3.12+** virtual environment (Python 3.11 fails in `ai_edge_litert`'s `apple_coreai/core/compiler.py` due to `memoryview[int]`) with LiteRT `2.5.0` and the Apple CoreAI SDK:
 
 ```shell
-python3 -m venv /tmp/litert_coreai_venv
+python3.14 -m venv /tmp/litert_coreai_venv
 /tmp/litert_coreai_venv/bin/pip install \
   "ai-edge-litert==2.5.0" \
   "ai-edge-litert-sdk-apple-coreai==2.5.0"
