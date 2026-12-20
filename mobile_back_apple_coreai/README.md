@@ -11,7 +11,7 @@ Measured on **Apple M6** (`macOS 27.3`, Build `26C62`) using the MLPerf Mobile C
 | Benchmark | CoreAI Model | CoreAI Accel | CoreAI Throughput | CoreAI 50th / 90th | CoreAI Accuracy | CoreML Throughput | CoreML 50th / 90th | CoreML Accuracy | Ratio (CoreAI / CoreML) |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **`image_classification_v2`** | `mobilenetv4_tflite_w8a8.aimodel` | ANE | **1,228.42 QPS** | `0.81 ms` / `0.83 ms` | `82.00%` | 1,162.23 QPS | `0.86 ms` / `0.88 ms` | `82.00%` | **1.06×** |
-| **`image_classification_offline_v2`** | `mobilenetv4_tflite_w8a8_b4.aimodel` | ANE (`b=4`) | 2,320.94 Samples/s | — | `82.00%` | **2,612.81 Samples/s** (`b=32`) | — | `82.00%` | 0.89× |
+| **`image_classification_offline_v2`** | `mobilenetv4_tflite_w8a8_b16.aimodel` | ANE (`b=16`) | **2,862.04 Samples/s** | — | `82.00%` | 2,612.81 Samples/s (`b=32`) | — | `82.00%` | **1.10×** |
 | **`object_detection`** | `mobiledet_w8a8.aimodel` | ANE | 587.55 QPS | `1.56 ms` / `1.62 ms` | `0.2447 mAP` | **1,723.67 QPS** | `0.58 ms` / `0.61 ms` | `0.2516 mAP` | 0.34× |
 | **`image_segmentation_v2`** | `mosaic_w8a8.aimodel` | GPU *(iOS default)* | 238.95 QPS | `3.72 ms` / `3.84 ms` | `0.2684 mIoU` | **553.20 QPS** | `1.73 ms` / `1.74 ms` | `0.3303 mIoU` | 0.43× |
 | **`super_resolution`** | `edsr_w8a8.aimodel` | GPU *(iOS default)* | 27.87 QPS | `30.89 ms` / `31.01 ms` | `33.81 dB` | **194.45 QPS** | `4.94 ms` / `4.95 ms` | `33.75 dB` | 0.14× |
@@ -36,7 +36,7 @@ On macOS 27.3, ANE does **not** suffer from the iOS 27.3 per-query memory leak t
 ## Notes
 
 * **`image_classification_v2`:** CoreAI ANE slightly edges out CoreML (`1,228.42` vs `1,162.23 QPS`, identical `82.00%` accuracy).
-* **`image_classification_offline_v2`:** CoreAI uses a static `batch_size=4` graph (`mobilenetv4_tflite_w8a8_b4.aimodel`), reaching `2,320.94 Samples/s` (2.0× faster than `batch_size=1` / multi-instance pools) vs CoreML `batch_size=32` at `2,612.81 Samples/s`. Static `batch_size=8` exceeded a 120s ANE compile timeout on macOS 27.3.
+* **`image_classification_offline_v2`:** Static batching scales cleanly on M6 ANE (`82.00%` accuracy across all): `b=4` `2,320.94 Samples/s`, `b=8` `2,557.30 Samples/s`, **`b=16` `2,862.04 Samples/s`** (**1.10×** CoreML `b=32` at `2,612.81 Samples/s`). `b=32` compiled offline to `h18g` (`17.6s`, `41 MB`) / `h19p` (`33.6s`, `40 MB`) but stalled during runtime loading/execution.
 * **`object_detection`:** CoreAI executes `fp16` box decoding + 1-pass Fast NMS (`K=32`, `max_detections=10`) inside the `.aimodel` graph (`587.55 QPS`, `0.2447 mAP`). CoreML splits native `non_maximum_suppression` onto CPU while running the backbone on ANE (`1,723.67 QPS`, `0.2516 mAP`).
 * **`image_segmentation_v2` & `super_resolution`:** Both default to `GPU` in `coreai_settings.pbtxt` to avoid the iOS 27.3 ANE per-query output-buffer memory leak. On macOS M6 ANE (without the leak), EDSR beats CoreML (`264.65` vs `194.45 QPS`, `3.63 ms` vs `4.94 ms`).
 * **`natural_language_processing`:** CoreAI lowers constant-weight `FULLY_CONNECTED` to `1×1` `ca.conv2d` in channel-first `[1, C, 1, M]` layout with fused 4-head attention `batch_matmul`, compiling all 24 layers into a **single ANE region** with zero `Code=4097` fallback errors (`5.33 ms` med, `93.7788` F1 on `squad_eval_mini` vs CoreML `4.20 ms` med, `92.6121` F1).

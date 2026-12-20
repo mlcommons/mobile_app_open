@@ -36,7 +36,7 @@ python3 mobile_back_apple_coreai/models/tflite_to_coreai.py \
 | Benchmark ID | Source `.tflite` | Output `.aimodel` | `coreai_settings.pbtxt` Notes |
 | :--- | :--- | :--- | :--- |
 | `image_classification_v2` | `mobilenetv4_conv_large` static INT8 `.tflite` | `mobilenetv4_tflite_w8a8.aimodel` | `data-format: NCHW`, default `ANE` |
-| `image_classification_offline_v2` | `mobilenetv4_conv_large` static INT8 `.tflite` | `mobilenetv4_tflite_w8a8_b4.aimodel` | `data-format: NCHW`, `batch_size: 4`, default `ANE` |
+| `image_classification_offline_v2` | `mobilenetv4_conv_large` static INT8 `.tflite` | `mobilenetv4_tflite_w8a8_b16.aimodel` | `data-format: NCHW`, `batch_size: 16`, default `ANE` |
 | `object_detection` | `mobiledet_qat.tflite` | `mobiledet_w8a8.aimodel` | `data-format: NCHW`, default `ANE` |
 | `image_segmentation_v2` | `mobile_segmenter_r4_quant_argmax_uint8.tflite` | `mosaic_w8a8.aimodel` | `data-format: NCHW`, default `GPU`* |
 | `super_resolution` | `edsr_f32b5_full_qint8.tflite` | `edsr_w8a8.aimodel` | `data-format: NCHW`, default `GPU`* |
@@ -54,8 +54,8 @@ OUT=/tmp/coreai_native
 # 1. Image Classification v2 (SingleStream)
 $PYTHON $SCRIPT /private/tmp/coreai_models_int8_static.tflite $OUT/mobilenetv4_tflite_w8a8.aimodel
 
-# 2. Image Classification Offline v2 (static batch_size=4)
-$PYTHON $SCRIPT /private/tmp/coreai_models_int8_static.tflite $OUT/mobilenetv4_tflite_w8a8_b4.aimodel --batch-size 4
+# 2. Image Classification Offline v2 (static batch_size=16)
+$PYTHON $SCRIPT /private/tmp/coreai_models_int8_static.tflite $OUT/mobilenetv4_tflite_w8a8_b16.aimodel --batch-size 16
 
 # 3. Object Detection (MobileDet + in-CoreAI fp16 Fast NMS)
 $PYTHON $SCRIPT /tmp/coreai_models_other/mobiledet_qat.tflite $OUT/mobiledet_w8a8.aimodel
@@ -95,12 +95,15 @@ $PYTHON $SCRIPT /tmp/coreai_models_other/mobilebert_int8_384_nnapi.tflite $OUT/m
 * **4-head attention matmul fusion (Pre-pass 1):** `mobilebert_int8_384_nnapi.tflite` unrolls 4-head attention into 4 separate dynamic `FULLY_CONNECTED` ops followed by `CONCATENATION`. Pre-pass 1 fuses each block back into a single 4D `ca.batch_matmul` (**−1,248 ops**).
 * **Q/K/V/Context transpose elimination (Pre-pass 2):** Algebraically simplifies `[1, C, 1, M] ↔ [1, H, D, M] ↔ [1, H, M, D]` split/merge-head chains around channel-first projections (**−144 transposes**).
 
-### 6. Static Batching for Offline (`--batch-size 4`)
+### 6. Static Batching for Offline (`--batch-size 16`)
 * `InferenceFunction.run` is **not re-entrant** on a single instance (concurrent calls corrupt outputs and drop accuracy).
 * CoreAI also **serializes ANE dispatches across independent `AIModel` instances** (`1,230 Samples/s` with 4 workers vs `1,222 QPS` SingleStream).
-* Exporting `mobilenetv4_tflite_w8a8_b4.aimodel` with `--batch-size 4` executes `[4, 3, 384, 384] → [4, 1000]` in a single ANE call (**`2,329.54 Samples/s`**, `82.00%` accuracy). `CoreAIExecutor` automatically detects the model's leading batch dimension (`modelBatch`) and chunks larger `batch_size` requests into contiguous `IOSurface` buffers.
+* Exporting `mobilenetv4_tflite_w8a8_b16.aimodel` with `--batch-size 16` executes `[16, 3, 384, 384] → [16, 1000]` in a single ANE call (**`2,862.04 Samples/s`** on M6, `82.00%` accuracy; `b=4`: `2,320.94`, `b=8`: `2,557.30`). `CoreAIExecutor` automatically detects the model's leading batch dimension (`modelBatch`) and chunks larger `batch_size` requests into contiguous `IOSurface` buffers.
 * For `FULLY_CONNECTED` on batched `[B, C, 1, 1]` NCHW tensors, `tflite_to_coreai.py` takes a zero-transpose `1×1` `ca.conv2d` fast path directly to `[B, out_dim, 1, 1]`.
-* Note: `--batch-size 8` exports cleanly but ANE compilation exceeded 120s on macOS 27.3, so `batch_size=4` (`~20s` compile) is used.
+* Note: `b=32` compiles offline via `xcrun coreai-build compile` (`h18g` `17.6s` / `h19p` `33.6s`), but stalled on runtime load/execution on M6, so **`batch_size=16`** (`7.3s` `h18g` / `13.4s` `h19p` compile) is used.
+
+### 7. EDSR Direct-NHWC `DEPTH_TO_SPACE` Output
+* When `DEPTH_TO_SPACE` is a graph output (as in EDSR `[1, 12, 540, 960] → [1, 1080, 1920, 3]`), `tflite_to_coreai.py` permutes `[n, bs, bs, c_out, h, w]` directly with `[0, 4, 1, 5, 2, 3]` into NHWC in a single op. This eliminates a second full-resolution NCHW→NHWC transpose that failed `ANECCompileOffline` on `h19p` (A20 Pro) and preserves exact `33.81 dB` PSNR.
 
 ## Staging Models on iOS
 
@@ -109,7 +112,7 @@ Copy each `.aimodel` bundle into `Documents/coreai/` inside the app's data conta
 ```shell
 for model in \
   mobilenetv4_tflite_w8a8.aimodel \
-  mobilenetv4_tflite_w8a8_b4.aimodel \
+  mobilenetv4_tflite_w8a8_b16.aimodel \
   mobiledet_w8a8.aimodel \
   mosaic_w8a8.aimodel \
   edsr_w8a8.aimodel \
@@ -123,9 +126,9 @@ for model in \
 done
 ```
 
-### iOS 27.3 ANE Memory Leak
+### iOS 27.3 ANE Memory Issue
 
-On iOS 27.3 (observed on both iPhone 17 Pro and iPhone 18 Pro), CoreAI's `.neuralEngine` (and `.default` / `"Auto"`) execution path leaks memory per query proportional to output tensor size (e.g., `~6.5 MB/query` on `edsr_w8a8`), causing Jetsam (`signal 9`) during sustained runs. This does **not** occur on macOS 27.3 ANE or on iOS 27.3 `GPU`. Because of this, `super_resolution` and `image_segmentation_v2` default to `GPU` in [`coreai_settings.pbtxt`](../cpp/backend_coreai/coreai_settings.pbtxt).
+On iOS 27.3 (observed on both iPhone 17 Pro and iPhone 18 Pro), CoreAI's `.neuralEngine` (and `.default` / `"Auto"`) path fails mid-run on models with large spatial outputs (`super_resolution` and `image_segmentation_v2`). Instruments `Allocations` on iPhone 18 Pro (`edsr_w8a8.aimodel`) showed `CoreAIRuntime` allocating a brand-new **`126.56 MB` `VM: IOSurface`** on **every single query** (`32.09 GB` churned across `252` queries), and exiting after ~23 ANE queries regardless of output buffer mode (`IOSurface`, `mutableBytes:`, omitting `outputViews:`, `ComputeStream.encode` + `MTLBuffer`), pre-compiled `h19p` `.aimodelc`, or periodic `AIModel` reload. This does **not** occur on macOS 27.3 ANE or on iOS 27.3 `GPU`, so `super_resolution` and `image_segmentation_v2` default to `GPU` in [`coreai_settings.pbtxt`](../cpp/backend_coreai/coreai_settings.pbtxt).
 
 ## macOS CLI Verification
 
