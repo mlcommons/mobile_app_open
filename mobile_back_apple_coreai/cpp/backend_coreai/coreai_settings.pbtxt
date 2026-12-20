@@ -133,10 +133,10 @@ benchmark_setting {
     accelerator_name: "ane"
     accelerator_desc: "Apple Neural Engine"
     model_file: {
-      model_path: "local:///coreai/mobilenetv4_tflite_w8a8_b4.aimodel"
+      model_path: "local:///coreai/mobilenetv4_tflite_w8a8_b16.aimodel"
       model_checksum: "00000000000000000000000000000000"
     }
-    batch_size: 4
+    batch_size: 16
   }
   delegate_selected: "ANE"
 }

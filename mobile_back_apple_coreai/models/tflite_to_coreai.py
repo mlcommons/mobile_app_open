@@ -829,13 +829,26 @@ def convert_tflite_to_coreai(
                         n, h, w, c_in = shapes_nhwc[in_ids[0]]
                         c_out = c_in // (bs * bs)
                         x = get_val(in_ids[0])
-                        # NCHW [n, c_in, h, w] -> [n, bs, bs, c_out, h, w] -> transpose [0, 3, 4, 1, 5, 2] -> [n, c_out, h*bs, w*bs]
                         x5 = ca.reshape(x, [n, bs, bs, c_out, h, w])
-                        xt = ca.transpose(x5, np.array([0, 3, 4, 1, 5, 2], dtype=np.uint32))
-                        y = ca.reshape(xt, [n, c_out, h * bs, w * bs])
-                        if symmetric_w8a8:
-                            y = _emit_sym_qdq(y, out_q)
-                        env[out_ids[0]] = y
+                        if out_ids[0] in out_set:
+                            # Direct NCHW [n, bs, bs, c_out, h, w] -> NHWC [n, h*bs, w*bs, c_out]
+                            # avoids a second full-resolution NCHW->NHWC transpose at graph output.
+                            xt = ca.transpose(x5, np.array([0, 4, 1, 5, 2, 3], dtype=np.uint32))
+                            y = ca.reshape(xt, [n, h * bs, w * bs, c_out])
+                            if symmetric_w8a8:
+                                y = _emit_sym_qdq(y, out_q)
+                            env[out_ids[0]] = y
+                            is_nchw[out_ids[0]] = False
+                            is_cf[out_ids[0]] = False
+                        else:
+                            # NCHW [n, c_in, h, w] -> [n, bs, bs, c_out, h, w] -> transpose [0, 3, 4, 1, 5, 2] -> [n, c_out, h*bs, w*bs]
+                            xt = ca.transpose(x5, np.array([0, 3, 4, 1, 5, 2], dtype=np.uint32))
+                            y = ca.reshape(xt, [n, c_out, h * bs, w * bs])
+                            if symmetric_w8a8:
+                                y = _emit_sym_qdq(y, out_q)
+                            env[out_ids[0]] = y
+                            is_nchw[out_ids[0]] = True
+                            is_cf[out_ids[0]] = False
 
                     elif op_name == "ARG_MAX":
                         axis_arr = _get_buffer_array(model, sg.Tensors(in_ids[1]))
