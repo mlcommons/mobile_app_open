@@ -1,0 +1,1341 @@
+#!/usr/bin/env python3
+"""Convert a quantized INT8/UINT8 TFLite model directly to an Apple CoreAI .aimodel.
+
+Does not depend on ai_edge_litert or TensorFlow; uses only the lightweight
+`tflite` FlatBuffer parser and Apple's `coreai.authoring` API.
+"""
+
+import argparse
+from collections import OrderedDict
+from pathlib import Path
+import shutil
+
+import coreai.authoring as ca
+from coreai.authoring import _ops
+from coreai._compiler.dialects import coreai as coreai_dialect
+from coreai._compiler.ir import Location
+from flatbuffers import flexbuffers
+import numpy as np
+import tflite
+
+_TFLITE_DTYPE = {
+    tflite.TensorType.FLOAT32: np.float32,
+    tflite.TensorType.FLOAT16: np.float16,
+    tflite.TensorType.INT32: np.int32,
+    tflite.TensorType.UINT8: np.uint8,
+    tflite.TensorType.INT64: np.int64,
+    tflite.TensorType.BOOL: np.bool_,
+    tflite.TensorType.INT16: np.int16,
+    tflite.TensorType.INT8: np.int8,
+}
+
+_CA_DTYPE = {
+    tflite.TensorType.FLOAT32: ca.float32,
+    tflite.TensorType.FLOAT16: ca.float16,
+    tflite.TensorType.INT32: ca.int32,
+    tflite.TensorType.INT8: ca.int8,
+    tflite.TensorType.UINT8: ca.uint8,
+}
+
+_BUILTIN_OP_NAMES = {
+    getattr(tflite.BuiltinOperator, k): k
+    for k in dir(tflite.BuiltinOperator)
+    if not k.startswith("_")
+}
+
+_NHWC_TO_NCHW_AXIS = {0: 0, 1: 2, 2: 3, 3: 1}
+
+
+def _get_tensor_quant(tensor: tflite.Tensor) -> dict | None:
+    q = tensor.Quantization()
+    if q is None or q.ScaleLength() == 0:
+        return None
+    scales = np.array([q.Scale(i) for i in range(q.ScaleLength())], dtype=np.float32)
+    zps = np.array([q.ZeroPoint(i) for i in range(q.ZeroPointLength())], dtype=np.int64)
+    if len(zps) == 0:
+        zps = np.zeros_like(scales, dtype=np.int64)
+    return {
+        "scales": scales,
+        "zps": zps,
+        "qdim": q.QuantizedDimension(),
+        "ttype": tensor.Type(),
+    }
+
+
+def _symmetric_scale(qinfo: dict) -> float:
+    scale = float(qinfo["scales"][0])
+    zp = int(qinfo["zps"][0])
+    if qinfo["ttype"] == tflite.TensorType.UINT8:
+        qmin, qmax = 0, 255
+    else:
+        qmin, qmax = -128, 127
+    min_f = (qmin - zp) * scale
+    max_f = (qmax - zp) * scale
+    return max(abs(min_f), abs(max_f), 1e-12) / 127.0
+
+
+def _get_buffer_array(model: tflite.Model, tensor: tflite.Tensor) -> np.ndarray | None:
+    buf = model.Buffers(tensor.Buffer())
+    if buf is None or buf.DataLength() == 0:
+        return None
+    raw = buf.DataAsNumpy()
+    dtype = _TFLITE_DTYPE[tensor.Type()]
+    arr = np.frombuffer(raw.tobytes(), dtype=dtype)
+    shape = [tensor.Shape(i) for i in range(tensor.ShapeLength())]
+    return arr.reshape(shape) if shape else arr.reshape(())
+
+
+def _nhwc_to_nchw_shape(shape: list[int]) -> tuple[int, ...]:
+    if len(shape) == 4:
+        return (shape[0], shape[3], shape[1], shape[2])
+    return tuple(shape)
+
+
+def _same_padding(
+    in_h: int, in_w: int, k_h: int, k_w: int, s_h: int, s_w: int, d_h: int, d_w: int
+) -> tuple[int, int, int, int]:
+    out_h = (in_h + s_h - 1) // s_h
+    out_w = (in_w + s_w - 1) // s_w
+    eff_kh = d_h * (k_h - 1) + 1
+    eff_kw = d_w * (k_w - 1) + 1
+    pad_h = max(0, (out_h - 1) * s_h + eff_kh - in_h)
+    pad_w = max(0, (out_w - 1) * s_w + eff_kw - in_w)
+    return pad_h // 2, pad_h - pad_h // 2, pad_w // 2, pad_w - pad_w // 2
+
+
+def _apply_activation(val: ca.func.Value, act_code: int) -> ca.func.Value:
+    if act_code == tflite.ActivationFunctionType.NONE:
+        return val
+    if act_code == tflite.ActivationFunctionType.RELU:
+        return ca.relu(val)
+    if act_code == tflite.ActivationFunctionType.RELU6:
+        return ca.broadcasting_minimum(ca.relu(val), np.array(6.0, dtype=np.float16))
+    raise NotImplementedError(f"Unsupported fused activation: {act_code}")
+
+
+def _clamp_to_quant_range(val_fp16: ca.func.Value, qinfo: dict | None) -> ca.func.Value:
+    if qinfo is None or qinfo["ttype"] != tflite.TensorType.UINT8:
+        return val_fp16
+    s = float(qinfo["scales"][0])
+    z = int(qinfo["zps"][0])
+    lo = np.array((0 - z) * s, dtype=np.float16)
+    hi = np.array((255 - z) * s, dtype=np.float16)
+    return ca.broadcasting_minimum(ca.broadcasting_maximum(val_fp16, lo), hi)
+
+
+def _emit_sym_qdq(val_fp16: ca.func.Value, qinfo: dict | None) -> ca.func.Value:
+    if qinfo is None:
+        return val_fp16
+    val_fp16 = _clamp_to_quant_range(val_fp16, qinfo)
+    sym_s = np.array([_symmetric_scale(qinfo)], dtype=np.float16)
+    zp_i8 = np.array([0], dtype=np.int8)
+    zp_f16 = np.array([0.0], dtype=np.float16)
+    q = ca.quantize(val_fp16, sym_s, zp_i8, zp_f16, 0)
+    return ca.dequantize(q, sym_s, zp_i8, zp_f16, 0)
+
+
+def _dequantize_input(val: ca.func.Value, qinfo: dict | None, ttype: int) -> ca.func.Value:
+    if ttype in (tflite.TensorType.INT32, tflite.TensorType.INT64) and qinfo is None:
+        return val
+    if ttype == tflite.TensorType.FLOAT32:
+        return ca.cast(val, ca.float16)
+    if ttype == tflite.TensorType.FLOAT16:
+        return val
+    if qinfo is None:
+        return ca.cast(val, ca.float16)
+    scales = np.array(float(qinfo["scales"][0]), dtype=np.float16)
+    zp_val = np.array(float(qinfo["zps"][0]), dtype=np.float16)
+    return ca.broadcasting_mul(ca.broadcasting_sub(ca.cast(val, ca.float16), zp_val), scales)
+
+
+def _quantize_output(val: ca.func.Value, qinfo: dict | None, ttype: int) -> ca.func.Value:
+    if ttype == tflite.TensorType.FLOAT32:
+        return ca.cast(val, ca.float32)
+    if ttype == tflite.TensorType.FLOAT16:
+        return val
+    if ttype == tflite.TensorType.INT32:
+        return ca.cast(val, ca.int32)
+    if qinfo is None:
+        return ca.cast(val, _CA_DTYPE[ttype])
+    scales = np.array([float(qinfo["scales"][0])], dtype=np.float16)
+    zp_val = int(qinfo["zps"][0])
+    if ttype == tflite.TensorType.UINT8:
+        zp_stor = np.array([zp_val], dtype=np.uint8)
+    else:
+        zp_stor = np.array([zp_val], dtype=np.int8)
+    zp_f16 = np.array([0.0], dtype=np.float16)
+    return ca.quantize(val, scales, zp_stor, zp_f16, 0)
+
+
+def _dequantize_weights_oihw(
+    arr: np.ndarray, qinfo: dict, axis: int = 0
+) -> ca.func.Value:
+    if qinfo["ttype"] == tflite.TensorType.UINT8 or len(qinfo["scales"]) == 1:
+        w_f = (arr.astype(np.float32) - qinfo["zps"]) * qinfo["scales"]
+        reduce_axes = tuple(i for i in range(arr.ndim) if i != axis)
+        max_abs = np.maximum(np.max(np.abs(w_f), axis=reduce_axes), 1e-12)
+        sym_s = np.maximum((max_abs / 127.0).astype(np.float16), np.float16(1e-6))
+        bcast_shape = [arr.shape[axis] if i == axis else 1 for i in range(arr.ndim)]
+        w_stor = np.clip(
+            np.round(w_f / sym_s.astype(np.float32).reshape(bcast_shape)), -128, 127
+        ).astype(np.int8)
+        zp_stor = np.zeros((arr.shape[axis],), dtype=np.int8)
+        zp_f16 = np.zeros((arr.shape[axis],), dtype=np.float16)
+        return ca.dequantize(w_stor, sym_s, zp_stor, zp_f16, axis)
+    scales = qinfo["scales"].astype(np.float16)
+    w_stor = arr.astype(np.int8)
+    zp_stor = qinfo["zps"].astype(np.int8)
+    zp_f16 = np.zeros_like(scales, dtype=np.float16)
+    return ca.dequantize(w_stor, scales, zp_stor, zp_f16, axis)
+
+
+def _get_const_fp16(model: tflite.Model, sg: tflite.SubGraph, tid: int, nchw: bool = True) -> ca.func.Value:
+    t = sg.Tensors(tid)
+    arr = _get_buffer_array(model, t)
+    q = _get_tensor_quant(t)
+    if arr is None:
+        raise ValueError(f"Expected constant tensor at {tid}")
+    if q is not None:
+        zp = q["zps"]
+        f_arr = (arr.astype(np.float32) - zp) * q["scales"]
+    else:
+        f_arr = arr.astype(np.float32)
+    if nchw and f_arr.ndim == 4:
+        f_arr = np.ascontiguousarray(np.transpose(f_arr, (0, 3, 1, 2)))
+    return ca.constant.constant(f_arr.astype(np.float16))
+
+
+def convert_tflite_to_coreai(
+    tflite_path: Path,
+    output_aimodel: Path,
+    symmetric_w8a8: bool = True,
+    batch_size: int = 1,
+) -> None:
+    model = tflite.Model.GetRootAsModel(tflite_path.read_bytes(), 0)
+    sg = model.Subgraphs(0)
+    opcodes = []
+    custom_codes = []
+    for i in range(model.OperatorCodesLength()):
+        oc = model.OperatorCodes(i)
+        code = oc.BuiltinCode()
+        opcodes.append(_BUILTIN_OP_NAMES.get(code, f"OP_{code}"))
+        custom_codes.append(
+            oc.CustomCode().decode("utf-8") if oc.CustomCode() is not None else ""
+        )
+
+    in_indices = [sg.Inputs(i) for i in range(sg.InputsLength())]
+    in_names = []
+    in_shapes_raw = []
+    in_mlir_specs = []
+    has_4d_input = False
+    for tid in in_indices:
+        in_tensor = sg.Tensors(tid)
+        in_shape = [in_tensor.Shape(i) for i in range(in_tensor.ShapeLength())]
+        if batch_size > 1 and len(in_shape) >= 2 and in_shape[0] == 1:
+            in_shape[0] = batch_size
+        in_shapes_raw.append(in_shape)
+        if len(in_shape) == 4:
+            has_4d_input = True
+            in_mlir_shape = _nhwc_to_nchw_shape(in_shape)
+        else:
+            in_mlir_shape = tuple(in_shape)
+        in_mlir_specs.append((in_mlir_shape, _CA_DTYPE[in_tensor.Type()]))
+        if len(in_indices) == 1:
+            in_names.append("images")
+        else:
+            in_names.append(in_tensor.Name().decode("utf-8"))
+    out_indices = [sg.Outputs(i) for i in range(sg.OutputsLength())]
+    shapes_nhwc: dict[int, list[int]] = {}
+    for ti in range(sg.TensorsLength()):
+        t = sg.Tensors(ti)
+        s = [t.Shape(j) for j in range(t.ShapeLength())]
+        if batch_size > 1 and _get_buffer_array(model, t) is None and len(s) >= 2 and s[0] == 1:
+            s[0] = batch_size
+        shapes_nhwc[ti] = s
+
+    # Build producer/consumer maps for pattern fusion pre-passes.
+    prod_op: dict[int, int] = {}
+    consumers: dict[int, list[int]] = {}
+    for _oi in range(sg.OperatorsLength()):
+        _op = sg.Operators(_oi)
+        for _k in range(_op.OutputsLength()):
+            _oid = _op.Outputs(_k)
+            if _oid >= 0:
+                prod_op[_oid] = _oi
+        for _k in range(_op.InputsLength()):
+            _iid = _op.Inputs(_k)
+            if _iid >= 0:
+                consumers.setdefault(_iid, []).append(_oi)
+
+    # Pre-pass 1: fuse 4-head unrolled attention matmuls (CONCATENATION of 4 dynamic FC heads)
+    # into a single 4D batch_matmul.
+    fused_concats: dict[int, tuple[int, int]] = {}
+    skip_ops: set[int] = set()
+
+    def _trace_unrolled_lhs(fc_in_tid: int) -> tuple[int, list[int]] | None:
+        # RESHAPE(4D->3D) -> SLICE -> RESHAPE(3D->2D) -> FC.in[0]
+        if fc_in_tid not in prod_op:
+            return None
+        r2_i = prod_op[fc_in_tid]
+        r2 = sg.Operators(r2_i)
+        if opcodes[r2.OpcodeIndex()] != "RESHAPE":
+            return None
+        sl_tid = r2.Inputs(0)
+        if sl_tid not in prod_op:
+            return None
+        sl_i = prod_op[sl_tid]
+        sl = sg.Operators(sl_i)
+        if opcodes[sl.OpcodeIndex()] != "SLICE":
+            return None
+        r3_tid = sl.Inputs(0)
+        if r3_tid not in prod_op:
+            return None
+        r3_i = prod_op[r3_tid]
+        r3 = sg.Operators(r3_i)
+        if opcodes[r3.OpcodeIndex()] != "RESHAPE":
+            return None
+        src_4d = r3.Inputs(0)
+        if len(shapes_nhwc.get(src_4d, [])) != 4:
+            return None
+        return src_4d, [r2_i, sl_i, r3_i]
+
+    def _trace_unrolled_rhs(fc_in_tid: int) -> tuple[int, list[int]] | None:
+        # RESHAPE(4D->3D) -> SLICE -> RESHAPE(3D->2D) -> TRANSPOSE -> FC.in[1]
+        if fc_in_tid not in prod_op:
+            return None
+        tr_i = prod_op[fc_in_tid]
+        tr = sg.Operators(tr_i)
+        if opcodes[tr.OpcodeIndex()] != "TRANSPOSE":
+            return None
+        lhs = _trace_unrolled_lhs(tr.Inputs(0))
+        if lhs is None:
+            return None
+        src_4d, ops = lhs
+        return src_4d, [tr_i] + ops
+
+    for _oi in range(sg.OperatorsLength()):
+        _op = sg.Operators(_oi)
+        if opcodes[_op.OpcodeIndex()] == "CONCATENATION" and _op.InputsLength() == 4:
+            _ins = [_op.Inputs(_k) for _k in range(4)]
+            if not all(
+                _tid in prod_op
+                and opcodes[sg.Operators(prod_op[_tid]).OpcodeIndex()] == "FULLY_CONNECTED"
+                and _get_buffer_array(model, sg.Tensors(sg.Operators(prod_op[_tid]).Inputs(1))) is None
+                for _tid in _ins
+            ):
+                continue
+            lhs_heads = []
+            rhs_heads = []
+            all_skip = []
+            valid = True
+            for _tid in _ins:
+                _fc_i = prod_op[_tid]
+                _fc = sg.Operators(_fc_i)
+                ltr = _trace_unrolled_lhs(_fc.Inputs(0))
+                rtr = _trace_unrolled_rhs(_fc.Inputs(1))
+                if ltr is None or rtr is None:
+                    valid = False
+                    break
+                lhs_heads.append(ltr[0])
+                rhs_heads.append(rtr[0])
+                all_skip.append(_fc_i)
+                all_skip.extend(ltr[1])
+                all_skip.extend(rtr[1])
+            if valid and len(set(lhs_heads)) == 1 and len(set(rhs_heads)) == 1:
+                fused_concats[_oi] = (lhs_heads[0], rhs_heads[0])
+                skip_ops.update(all_skip)
+
+    # Pre-pass 2: attention Q/K/V/Context transpose elimination around channel-first [1, C, 1, M].
+    # Pattern A: RESHAPE([M,H*D]|[1,M,H*D]->[1,M,H,D]) -> TRANSPOSE([0,2,1,3]->[1,H,M,D])
+    #            [-> TRANSPOSE([0,1,3,2]->[1,H,D,M])]
+    # Pattern B: TRANSPOSE([0,2,1,3]: [1,H,M,D]->[1,M,H,D]) -> RESHAPE([M,H*D]|[1,M,H*D]) -> const FC
+    pattern_a_k: dict[int, int] = {}  # T2 op index -> original cf_src tid
+    pattern_a_qv: dict[int, int] = {}  # T1 op index -> original cf_src tid
+    pattern_b_reshape: dict[int, int] = {}  # R op index -> original src_4d tid
+    out_set = set(out_indices)
+
+    def _is_const_fc_op(op_idx: int) -> bool:
+        _op = sg.Operators(op_idx)
+        return (
+            opcodes[_op.OpcodeIndex()] == "FULLY_CONNECTED"
+            and _get_buffer_array(model, sg.Tensors(_op.Inputs(1))) is not None
+        )
+
+    def _get_perm(tr_op: tflite.Operator) -> list[int] | None:
+        if tr_op.InputsLength() < 2:
+            return None
+        arr = _get_buffer_array(model, sg.Tensors(tr_op.Inputs(1)))
+        if arr is None:
+            return None
+        return [int(x) for x in arr.astype(np.int32).flatten()]
+
+    for _oi in range(sg.OperatorsLength()):
+        if _oi in skip_ops:
+            continue
+        _op = sg.Operators(_oi)
+        _name = opcodes[_op.OpcodeIndex()]
+
+        # Pattern A
+        if _name == "RESHAPE":
+            src_tid = _op.Inputs(0)
+            out_tid = _op.Outputs(0)
+            s_in = shapes_nhwc.get(src_tid, [])
+            s_out = shapes_nhwc.get(out_tid, [])
+            if (
+                len(s_in) in (2, 3)
+                and len(s_out) == 4
+                and s_out[0] == 1
+                and s_in[-1] == s_out[2] * s_out[3]
+                and (s_in[0] if len(s_in) == 2 else s_in[1]) == s_out[1]
+                and out_tid not in out_set
+            ):
+                r_cons = consumers.get(out_tid, [])
+                if len(r_cons) == 1 and r_cons[0] not in skip_ops:
+                    t1_i = r_cons[0]
+                    t1 = sg.Operators(t1_i)
+                    if (
+                        opcodes[t1.OpcodeIndex()] == "TRANSPOSE"
+                        and _get_perm(t1) == [0, 2, 1, 3]
+                    ):
+                        t1_out = t1.Outputs(0)
+                        t1_cons = consumers.get(t1_out, [])
+                        if (
+                            t1_out not in out_set
+                            and len(t1_cons) == 1
+                            and t1_cons[0] not in skip_ops
+                            and opcodes[sg.Operators(t1_cons[0]).OpcodeIndex()] == "TRANSPOSE"
+                            and _get_perm(sg.Operators(t1_cons[0])) == [0, 1, 3, 2]
+                        ):
+                            t2_i = t1_cons[0]
+                            pattern_a_k[t2_i] = src_tid
+                            skip_ops.add(_oi)
+                            skip_ops.add(t1_i)
+                        else:
+                            pattern_a_qv[t1_i] = src_tid
+                            skip_ops.add(_oi)
+
+        # Pattern B
+        elif _name == "TRANSPOSE" and _get_perm(_op) == [0, 2, 1, 3]:
+            src_tid = _op.Inputs(0)
+            out_tid = _op.Outputs(0)
+            s_in = shapes_nhwc.get(src_tid, [])
+            s_out = shapes_nhwc.get(out_tid, [])
+            if len(s_in) == 4 and s_in[0] == 1 and len(s_out) == 4 and out_tid not in out_set:
+                t_cons = consumers.get(out_tid, [])
+                if len(t_cons) == 1 and t_cons[0] not in skip_ops:
+                    r_i = t_cons[0]
+                    r_op = sg.Operators(r_i)
+                    if opcodes[r_op.OpcodeIndex()] == "RESHAPE":
+                        r_out = r_op.Outputs(0)
+                        r_s = shapes_nhwc.get(r_out, [])
+                        r_cons = consumers.get(r_out, [])
+                        if (
+                            r_out not in out_set
+                            and len(r_s) in (2, 3)
+                            and r_s[-1] == s_out[2] * s_out[3]
+                            and (r_s[0] if len(r_s) == 2 else r_s[1]) == s_out[1]
+                            and len(r_cons) > 0
+                            and all(_is_const_fc_op(c) for c in r_cons)
+                        ):
+                            pattern_b_reshape[r_i] = src_tid
+                            skip_ops.add(_oi)
+
+    with ca.Context():
+        mod = ca.Module.create()
+        with mod:
+            in_types = [ca.TensorType(s, dt)._to_mlir() for s, dt in in_mlir_specs]
+            graph_op = coreai_dialect.GraphOp(
+                name="main",
+                input_types=in_types,
+                result_types=[],
+                input_names=in_names,
+                loc=Location.unknown(),
+            )
+            with graph_op.block:
+                env: dict[int, ca.func.Value] = {}
+                is_nchw: dict[int, bool] = {}
+                is_cf: dict[int, bool] = {}
+
+                for arg_idx, tid in enumerate(in_indices):
+                    t = sg.Tensors(tid)
+                    in_q = _get_tensor_quant(t)
+                    env[tid] = _dequantize_input(graph_op.arguments[arg_idx], in_q, t.Type())
+                    is_nchw[tid] = len(in_shapes_raw[arg_idx]) == 4
+                    is_cf[tid] = False
+
+                def get_val(tid: int) -> ca.func.Value:
+                    if tid in env:
+                        return env[tid]
+                    v = _get_const_fp16(model, sg, tid, nchw=has_4d_input)
+                    env[tid] = v
+                    is_nchw[tid] = has_4d_input and len(shapes_nhwc[tid]) == 4
+                    is_cf[tid] = False
+                    return v
+
+                def to_std(tid: int) -> ca.func.Value:
+                    v = get_val(tid)
+                    if not is_cf.get(tid, False):
+                        return v
+                    s = shapes_nhwc[tid]
+                    c = s[-1]
+                    m = int(np.prod(s)) // c
+                    if m == 1:
+                        return ca.reshape(v, s)
+                    return ca.reshape(
+                        ca.transpose(
+                            ca.reshape(v, [c, m]),
+                            np.array([1, 0], dtype=np.uint32),
+                        ),
+                        s,
+                    )
+
+                def to_cf(tid: int) -> ca.func.Value:
+                    v = get_val(tid)
+                    if is_cf.get(tid, False):
+                        return v
+                    s = shapes_nhwc[tid]
+                    if is_nchw.get(tid, False) and len(s) == 4 and s[0] == 1 and s[1] == 1 and s[2] == 1:
+                        return v
+                    c = s[-1]
+                    m = int(np.prod(s)) // c
+                    if m == 1:
+                        return ca.reshape(v, [1, c, 1, 1])
+                    return ca.reshape(
+                        ca.transpose(
+                            ca.reshape(v, [m, c]),
+                            np.array([1, 0], dtype=np.uint32),
+                        ),
+                        [1, c, 1, m],
+                    )
+
+                for oi in range(sg.OperatorsLength()):
+                    if oi in skip_ops:
+                        continue
+                    op = sg.Operators(oi)
+                    op_name = opcodes[op.OpcodeIndex()]
+                    custom_name = custom_codes[op.OpcodeIndex()]
+                    in_ids = [op.Inputs(k) for k in range(op.InputsLength())]
+                    out_ids = [op.Outputs(k) for k in range(op.OutputsLength())]
+                    out_t = sg.Tensors(out_ids[0])
+                    out_q = _get_tensor_quant(out_t)
+
+                    if op_name == "QUANTIZE":
+                        src = get_val(in_ids[0])
+                        res = _emit_sym_qdq(src, out_q) if symmetric_w8a8 else src
+                        env[out_ids[0]] = res
+                        is_nchw[out_ids[0]] = is_nchw.get(in_ids[0], False)
+                        is_cf[out_ids[0]] = is_cf.get(in_ids[0], False)
+
+                    elif op_name in ("CONV_2D", "DEPTHWISE_CONV_2D"):
+                        x = get_val(in_ids[0])
+                        in_s = shapes_nhwc[in_ids[0]]
+                        w_t = sg.Tensors(in_ids[1])
+                        w_arr = _get_buffer_array(model, w_t)
+                        w_q = _get_tensor_quant(w_t)
+                        b_t = sg.Tensors(in_ids[2]) if len(in_ids) > 2 and in_ids[2] >= 0 else None
+                        b_arr = _get_buffer_array(model, b_t) if b_t is not None else None
+                        b_q = _get_tensor_quant(b_t) if b_t is not None else None
+
+                        if op_name == "CONV_2D":
+                            opts = tflite.Conv2DOptions()
+                            opts.Init(op.BuiltinOptions().Bytes, op.BuiltinOptions().Pos)
+                            s_h, s_w = opts.StrideH(), opts.StrideW()
+                            d_h, d_w = opts.DilationHFactor(), opts.DilationWFactor()
+                            pad_type = opts.Padding()
+                            act_fn = opts.FusedActivationFunction()
+                            w_oihw = np.ascontiguousarray(np.transpose(w_arr, (0, 3, 1, 2)))
+                            groups = 1
+                        else:
+                            opts = tflite.DepthwiseConv2DOptions()
+                            opts.Init(op.BuiltinOptions().Bytes, op.BuiltinOptions().Pos)
+                            s_h, s_w = opts.StrideH(), opts.StrideW()
+                            d_h, d_w = opts.DilationHFactor(), opts.DilationWFactor()
+                            pad_type = opts.Padding()
+                            act_fn = opts.FusedActivationFunction()
+                            w_oihw = np.ascontiguousarray(np.transpose(w_arr, (3, 0, 1, 2)))
+                            groups = in_s[3]
+
+                        k_h, k_w = w_oihw.shape[2], w_oihw.shape[3]
+                        out_c = w_oihw.shape[0]
+                        if pad_type == tflite.Padding.SAME:
+                            pt, pb, pl, pr = _same_padding(
+                                in_s[1], in_s[2], k_h, k_w, s_h, s_w, d_h, d_w
+                            )
+                            if pt or pb or pl or pr:
+                                x = ca.pad(
+                                    x,
+                                    np.array([0, 0, 0, 0, pt, pb, pl, pr], dtype=np.uint32),
+                                    np.array(0.0, dtype=np.float16),
+                                )
+
+                        w_dq = _dequantize_weights_oihw(w_oihw, w_q, axis=0)
+                        y = ca.conv2d(x, w_dq, [s_h, s_w], [d_h, d_w], groups)
+                        if b_arr is not None and b_q is not None:
+                            b_fp16 = (b_arr.astype(np.float32) * b_q["scales"]).astype(np.float16)
+                            y = ca.broadcasting_add(y, b_fp16.reshape(1, out_c, 1, 1))
+                        y = _apply_activation(y, act_fn)
+                        y = _emit_sym_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
+                        env[out_ids[0]] = y
+                        is_nchw[out_ids[0]] = True
+
+                    elif op_name == "AVERAGE_POOL_2D":
+                        opts = tflite.Pool2DOptions()
+                        opts.Init(op.BuiltinOptions().Bytes, op.BuiltinOptions().Pos)
+                        k_h, k_w = opts.FilterHeight(), opts.FilterWidth()
+                        s_h, s_w = opts.StrideH(), opts.StrideW()
+                        in_s = shapes_nhwc[in_ids[0]]
+                        c = in_s[3]
+                        x = get_val(in_ids[0])
+                        if opts.Padding() == tflite.Padding.SAME:
+                            pt, pb, pl, pr = _same_padding(in_s[1], in_s[2], k_h, k_w, s_h, s_w, 1, 1)
+                            if pt or pb or pl or pr:
+                                x = ca.pad(
+                                    x,
+                                    np.array([0, 0, 0, 0, pt, pb, pl, pr], dtype=np.uint32),
+                                    np.array(0.0, dtype=np.float16),
+                                )
+                        w_avg = np.full((c, 1, k_h, k_w), 1.0 / (k_h * k_w), dtype=np.float16)
+                        y = ca.conv2d(x, w_avg, [s_h, s_w], [1, 1], c)
+                        y = _apply_activation(y, opts.FusedActivationFunction())
+                        if symmetric_w8a8:
+                            y = _emit_sym_qdq(y, out_q)
+                        env[out_ids[0]] = y
+
+                    elif op_name == "ADD":
+                        opts = tflite.AddOptions()
+                        opts.Init(op.BuiltinOptions().Bytes, op.BuiltinOptions().Pos)
+                        cf0 = is_cf.get(in_ids[0], False)
+                        cf1 = is_cf.get(in_ids[1], False)
+                        s0 = shapes_nhwc[in_ids[0]]
+                        s1 = shapes_nhwc[in_ids[1]]
+                        if cf0 or cf1:
+                            if cf0 and cf1:
+                                y = ca.broadcasting_add(get_val(in_ids[0]), get_val(in_ids[1]))
+                                out_cf = True
+                            elif cf0 and len(s1) == 1 and s1[0] == s0[-1]:
+                                y = ca.broadcasting_add(
+                                    get_val(in_ids[0]), ca.reshape(get_val(in_ids[1]), [1, s1[0], 1, 1])
+                                )
+                                out_cf = True
+                            elif cf1 and len(s0) == 1 and s0[0] == s1[-1]:
+                                y = ca.broadcasting_add(
+                                    ca.reshape(get_val(in_ids[0]), [1, s0[0], 1, 1]), get_val(in_ids[1])
+                                )
+                                out_cf = True
+                            elif s0 == s1 and len(s0) in (2, 3):
+                                y = ca.broadcasting_add(to_cf(in_ids[0]), to_cf(in_ids[1]))
+                                out_cf = True
+                            else:
+                                y = ca.broadcasting_add(to_std(in_ids[0]), to_std(in_ids[1]))
+                                out_cf = False
+                            y = _apply_activation(y, opts.FusedActivationFunction())
+                            y = _emit_sym_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
+                            env[out_ids[0]] = y
+                            is_cf[out_ids[0]] = out_cf
+                            is_nchw[out_ids[0]] = False
+                        else:
+                            y = ca.broadcasting_add(get_val(in_ids[0]), get_val(in_ids[1]))
+                            y = _apply_activation(y, opts.FusedActivationFunction())
+                            y = _emit_sym_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
+                            env[out_ids[0]] = y
+                            is_nchw[out_ids[0]] = is_nchw.get(in_ids[0], False)
+                            is_cf[out_ids[0]] = False
+
+                    elif op_name == "RELU":
+                        y = ca.relu(to_std(in_ids[0]))
+                        if symmetric_w8a8:
+                            y = _emit_sym_qdq(y, out_q)
+                        env[out_ids[0]] = y
+                        is_cf[out_ids[0]] = False
+
+                    elif op_name == "MINIMUM":
+                        y = ca.broadcasting_minimum(to_std(in_ids[0]), to_std(in_ids[1]))
+                        if symmetric_w8a8:
+                            y = _emit_sym_qdq(y, out_q)
+                        env[out_ids[0]] = y
+                        is_cf[out_ids[0]] = False
+
+                    elif op_name == "MEAN":
+                        opts = tflite.ReducerOptions()
+                        opts.Init(op.BuiltinOptions().Bytes, op.BuiltinOptions().Pos)
+                        axes_arr = _get_buffer_array(model, sg.Tensors(in_ids[1]))
+                        nchw_axes = [_NHWC_TO_NCHW_AXIS[int(a)] for a in np.atleast_1d(axes_arr)]
+                        y = ca.reduce_mean(get_val(in_ids[0]), nchw_axes)
+                        if not opts.KeepDims():
+                            y = ca.reshape(y, list(_nhwc_to_nchw_shape(shapes_nhwc[out_ids[0]])))
+                        if symmetric_w8a8:
+                            y = _emit_sym_qdq(y, out_q)
+                        env[out_ids[0]] = y
+
+                    elif op_name == "FULLY_CONNECTED":
+                        opts = tflite.FullyConnectedOptions()
+                        opts.Init(op.BuiltinOptions().Bytes, op.BuiltinOptions().Pos)
+                        w_t = sg.Tensors(in_ids[1])
+                        w_arr = _get_buffer_array(model, w_t)
+                        w_q = _get_tensor_quant(w_t)
+                        b_t = sg.Tensors(in_ids[2]) if len(in_ids) > 2 and in_ids[2] >= 0 else None
+                        b_arr = _get_buffer_array(model, b_t) if b_t is not None else None
+                        b_q = _get_tensor_quant(b_t) if b_t is not None else None
+
+                        if w_arr is not None:
+                            out_dim, in_dim = w_arr.shape[0], w_arr.shape[1]
+                            in_s = shapes_nhwc[in_ids[0]]
+                            w_dq = _dequantize_weights_oihw(
+                                np.ascontiguousarray(w_arr.reshape(out_dim, in_dim, 1, 1)),
+                                w_q,
+                                axis=0,
+                            )
+                            if (
+                                is_nchw.get(in_ids[0], False)
+                                and len(in_s) == 4
+                                and in_s[1] == 1
+                                and in_s[2] == 1
+                                and in_s[0] > 1
+                            ):
+                                x_4d = get_val(in_ids[0])
+                                y = ca.conv2d(x_4d, w_dq, [1, 1], [1, 1], 1)
+                                if b_arr is not None and b_q is not None:
+                                    b_fp16 = (b_arr.astype(np.float32) * b_q["scales"]).astype(np.float16)
+                                    y = ca.broadcasting_add(y, b_fp16.reshape(1, out_dim, 1, 1))
+                                y = _apply_activation(y, opts.FusedActivationFunction())
+                                y = _emit_sym_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
+                                env[out_ids[0]] = ca.reshape(y, shapes_nhwc[out_ids[0]])
+                                is_cf[out_ids[0]] = False
+                                is_nchw[out_ids[0]] = False
+                            else:
+                                x_4d = to_cf(in_ids[0])
+                                y = ca.conv2d(x_4d, w_dq, [1, 1], [1, 1], 1)
+                                if b_arr is not None and b_q is not None:
+                                    b_fp16 = (b_arr.astype(np.float32) * b_q["scales"]).astype(np.float16)
+                                    y = ca.broadcasting_add(y, b_fp16.reshape(1, out_dim, 1, 1))
+                                y = _apply_activation(y, opts.FusedActivationFunction())
+                                y = _emit_sym_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
+                                env[out_ids[0]] = y
+                                is_cf[out_ids[0]] = True
+                                is_nchw[out_ids[0]] = False
+                        else:
+                            x = to_std(in_ids[0])
+                            in_s = shapes_nhwc[in_ids[0]]
+                            if len(in_s) == 4:
+                                x = ca.reshape(x, [in_s[0], in_s[1] * in_s[2] * in_s[3]])
+                            w_dq = ca.transpose(
+                                to_std(in_ids[1]), np.array([1, 0], dtype=np.uint32)
+                            )
+                            out_dim = shapes_nhwc[in_ids[1]][0]
+                            y = ca.batch_matmul(x, w_dq)
+                            if b_arr is not None and b_q is not None:
+                                b_fp16 = (b_arr.astype(np.float32) * b_q["scales"]).astype(np.float16)
+                                y = ca.broadcasting_add(y, b_fp16.reshape(1, out_dim))
+                            y = _apply_activation(y, opts.FusedActivationFunction())
+                            y = _emit_sym_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
+                            env[out_ids[0]] = y
+                            is_cf[out_ids[0]] = False
+                            is_nchw[out_ids[0]] = False
+
+                    elif op_name == "CONCATENATION" and oi in fused_concats:
+                        l_id, r_id = fused_concats[oi]
+                        y = ca.reshape(
+                            ca.batch_matmul(to_std(l_id), to_std(r_id)),
+                            shapes_nhwc[out_ids[0]],
+                        )
+                        if symmetric_w8a8:
+                            y = _emit_sym_qdq(y, out_q)
+                        env[out_ids[0]] = y
+                        is_cf[out_ids[0]] = False
+                        is_nchw[out_ids[0]] = False
+
+                    elif op_name == "CONCATENATION":
+                        opts = tflite.ConcatenationOptions()
+                        opts.Init(op.BuiltinOptions().Bytes, op.BuiltinOptions().Pos)
+                        axis = opts.Axis()
+                        nchw_in = is_nchw.get(in_ids[0], False)
+                        if nchw_in and len(shapes_nhwc[out_ids[0]]) == 4:
+                            axis = _NHWC_TO_NCHW_AXIS[axis]
+                        y = ca.concat(axis, [to_std(tid) for tid in in_ids])
+                        y = _apply_activation(y, opts.FusedActivationFunction())
+                        if symmetric_w8a8:
+                            y = _emit_sym_qdq(y, out_q)
+                        env[out_ids[0]] = y
+                        is_nchw[out_ids[0]] = nchw_in
+                        is_cf[out_ids[0]] = False
+
+                    elif op_name == "SPLIT":
+                        opts = tflite.SplitOptions()
+                        opts.Init(op.BuiltinOptions().Bytes, op.BuiltinOptions().Pos)
+                        axis_arr = _get_buffer_array(model, sg.Tensors(in_ids[0]))
+                        axis = int(np.atleast_1d(axis_arr)[0])
+                        x_s = shapes_nhwc[in_ids[1]]
+                        if len(x_s) == 4:
+                            nchw_s = _nhwc_to_nchw_shape(x_s)
+                            axis = _NHWC_TO_NCHW_AXIS[axis]
+                            dim_len = nchw_s[axis]
+                        else:
+                            dim_len = x_s[axis]
+                        num_splits = opts.NumSplits()
+                        sizes = np.full((num_splits,), dim_len // num_splits, dtype=np.uint32)
+                        parts = ca.split(get_val(in_ids[1]), sizes, axis)
+                        for idx, out_id in enumerate(out_ids):
+                            env[out_id] = parts[idx]
+
+                    elif op_name == "RESIZE_BILINEAR":
+                        opts = tflite.ResizeBilinearOptions()
+                        opts.Init(op.BuiltinOptions().Bytes, op.BuiltinOptions().Pos)
+                        in_s = shapes_nhwc[in_ids[0]]
+                        out_s = shapes_nhwc[out_ids[0]]
+                        out_nchw = list(_nhwc_to_nchw_shape(out_s))
+                        if opts.AlignCorners() and out_s[1] > 1 and out_s[2] > 1:
+                            sh = float(out_s[1] - 1) / float(in_s[1] - 1)
+                            sw = float(out_s[2] - 1) / float(in_s[2] - 1)
+                        else:
+                            sh = float(out_s[1]) / float(in_s[1])
+                            sw = float(out_s[2]) / float(in_s[2])
+                        x_cur = get_val(in_ids[0])
+                        if (
+                            not opts.AlignCorners()
+                            and sh == sw
+                            and sh >= 4.0
+                            and float(int(sh)) == sh
+                            and (int(sh) & (int(sh) - 1)) == 0
+                        ):
+                            cur_h, cur_w = in_s[1], in_s[2]
+                            n_b, c_b = out_nchw[0], out_nchw[1]
+                            y = x_cur
+                            while cur_h < out_s[1]:
+                                cur_h *= 2
+                                cur_w *= 2
+                                y = ca.interpolate(
+                                    y,
+                                    [n_b, c_b, cur_h, cur_w],
+                                    [1.0, 1.0, 2.0, 2.0],
+                                    [0.0, 0.0, 0.0, 0.0],
+                                    "linear",
+                                )
+                        else:
+                            y = ca.interpolate(
+                                x_cur,
+                                out_nchw,
+                                [1.0, 1.0, sh, sw],
+                                [0.0, 0.0, 0.0, 0.0],
+                                "linear",
+                            )
+                        if symmetric_w8a8:
+                            y = _emit_sym_qdq(y, out_q)
+                        env[out_ids[0]] = y
+
+                    elif op_name == "DEPTH_TO_SPACE":
+                        opts = tflite.DepthToSpaceOptions()
+                        opts.Init(op.BuiltinOptions().Bytes, op.BuiltinOptions().Pos)
+                        bs = opts.BlockSize()
+                        n, h, w, c_in = shapes_nhwc[in_ids[0]]
+                        c_out = c_in // (bs * bs)
+                        x = get_val(in_ids[0])
+                        # NCHW [n, c_in, h, w] -> [n, bs, bs, c_out, h, w] -> transpose [0, 3, 4, 1, 5, 2] -> [n, c_out, h*bs, w*bs]
+                        x5 = ca.reshape(x, [n, bs, bs, c_out, h, w])
+                        xt = ca.transpose(x5, np.array([0, 3, 4, 1, 5, 2], dtype=np.uint32))
+                        y = ca.reshape(xt, [n, c_out, h * bs, w * bs])
+                        if symmetric_w8a8:
+                            y = _emit_sym_qdq(y, out_q)
+                        env[out_ids[0]] = y
+
+                    elif op_name == "ARG_MAX":
+                        axis_arr = _get_buffer_array(model, sg.Tensors(in_ids[1]))
+                        axis = int(np.atleast_1d(axis_arr)[0])
+                        x_arg = get_val(in_ids[0])
+                        if len(shapes_nhwc[in_ids[0]]) == 4 and axis == 3:
+                            x_arg = ca.transpose(x_arg, np.array([0, 2, 3, 1], dtype=np.uint32))
+                            y = ca.argmax(x_arg, 3)
+                            y = ca.reshape(y, shapes_nhwc[out_ids[0]])
+                        else:
+                            if len(shapes_nhwc[in_ids[0]]) == 4:
+                                axis = _NHWC_TO_NCHW_AXIS[axis]
+                            y = ca.argmax(x_arg, axis)
+                        env[out_ids[0]] = ca.cast(y, _CA_DTYPE[out_t.Type()])
+
+                    elif op_name == "SOFTMAX":
+                        y = ca.softmax(to_std(in_ids[0]), -1)
+                        env[out_ids[0]] = y
+                        is_cf[out_ids[0]] = False
+
+                    elif op_name == "LOGISTIC":
+                        y = ca.sigmoid(to_std(in_ids[0]))
+                        if symmetric_w8a8:
+                            y = _emit_sym_qdq(y, out_q)
+                        env[out_ids[0]] = y
+                        is_nchw[out_ids[0]] = is_nchw.get(in_ids[0], False)
+                        is_cf[out_ids[0]] = False
+
+                    elif op_name == "RESHAPE":
+                        if oi in pattern_b_reshape:
+                            src_4d_id = pattern_b_reshape[oi]
+                            s4 = shapes_nhwc[src_4d_id]  # [1, H, M, D]
+                            h, m_seq, d = s4[1], s4[2], s4[3]
+                            env[out_ids[0]] = ca.reshape(
+                                ca.transpose(
+                                    to_std(src_4d_id),
+                                    np.array([0, 1, 3, 2], dtype=np.uint32),
+                                ),
+                                [1, h * d, 1, m_seq],
+                            )
+                            is_cf[out_ids[0]] = True
+                            is_nchw[out_ids[0]] = False
+                        else:
+                            s_in = shapes_nhwc[in_ids[0]]
+                            s_out = shapes_nhwc[out_ids[0]]
+                            if (
+                                is_cf.get(in_ids[0], False)
+                                and len(s_in) in (2, 3)
+                                and len(s_out) in (2, 3)
+                                and s_in[-1] == s_out[-1]
+                            ):
+                                env[out_ids[0]] = get_val(in_ids[0])
+                                is_cf[out_ids[0]] = True
+                                is_nchw[out_ids[0]] = False
+                            else:
+                                x_r = to_std(in_ids[0])
+                                if is_nchw.get(in_ids[0], False) and len(s_in) == 4:
+                                    x_r = ca.transpose(x_r, np.array([0, 2, 3, 1], dtype=np.uint32))
+                                env[out_ids[0]] = ca.reshape(x_r, s_out)
+                                is_nchw[out_ids[0]] = False
+                                is_cf[out_ids[0]] = False
+
+                    elif op_name == "CAST":
+                        x = to_std(in_ids[0])
+                        target_dt = (
+                            ca.int32
+                            if out_t.Type() in (tflite.TensorType.INT32, tflite.TensorType.INT64)
+                            else ca.float16
+                        )
+                        env[out_ids[0]] = ca.cast(x, target_dt)
+                        is_nchw[out_ids[0]] = is_nchw.get(in_ids[0], False)
+                        is_cf[out_ids[0]] = False
+
+                    elif op_name == "DEQUANTIZE":
+                        env[out_ids[0]] = to_std(in_ids[0])
+                        is_nchw[out_ids[0]] = is_nchw.get(in_ids[0], False)
+                        is_cf[out_ids[0]] = False
+
+                    elif op_name == "GATHER":
+                        opts = tflite.GatherOptions()
+                        opts.Init(op.BuiltinOptions().Bytes, op.BuiltinOptions().Pos)
+                        axis = opts.Axis()
+                        if axis != 0:
+                            raise NotImplementedError(f"GATHER axis={axis} not supported")
+                        params = get_val(in_ids[0])
+                        indices = ca.cast(to_std(in_ids[1]), ca.int32)
+                        idx_shape = shapes_nhwc[in_ids[1]]
+                        y = ca.gather_nd(params, ca.reshape(indices, list(idx_shape) + [1]))
+                        env[out_ids[0]] = y
+                        is_nchw[out_ids[0]] = False
+                        is_cf[out_ids[0]] = False
+
+                    elif op_name == "MUL":
+                        opts = tflite.MulOptions()
+                        opts.Init(op.BuiltinOptions().Bytes, op.BuiltinOptions().Pos)
+                        cf0 = is_cf.get(in_ids[0], False)
+                        cf1 = is_cf.get(in_ids[1], False)
+                        s0 = shapes_nhwc[in_ids[0]]
+                        s1 = shapes_nhwc[in_ids[1]]
+                        if cf0 or cf1:
+                            if cf0 and cf1:
+                                y = ca.broadcasting_mul(get_val(in_ids[0]), get_val(in_ids[1]))
+                                out_cf = True
+                            elif cf0 and len(s1) == 1 and s1[0] == s0[-1]:
+                                y = ca.broadcasting_mul(
+                                    get_val(in_ids[0]), ca.reshape(get_val(in_ids[1]), [1, s1[0], 1, 1])
+                                )
+                                out_cf = True
+                            elif cf1 and len(s0) == 1 and s0[0] == s1[-1]:
+                                y = ca.broadcasting_mul(
+                                    ca.reshape(get_val(in_ids[0]), [1, s0[0], 1, 1]), get_val(in_ids[1])
+                                )
+                                out_cf = True
+                            elif s0 == s1 and len(s0) in (2, 3):
+                                y = ca.broadcasting_mul(to_cf(in_ids[0]), to_cf(in_ids[1]))
+                                out_cf = True
+                            else:
+                                y = ca.broadcasting_mul(to_std(in_ids[0]), to_std(in_ids[1]))
+                                out_cf = False
+                            y = _apply_activation(y, opts.FusedActivationFunction())
+                            y = _emit_sym_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
+                            env[out_ids[0]] = y
+                            is_cf[out_ids[0]] = out_cf
+                            is_nchw[out_ids[0]] = False
+                        else:
+                            y = ca.broadcasting_mul(get_val(in_ids[0]), get_val(in_ids[1]))
+                            y = _apply_activation(y, opts.FusedActivationFunction())
+                            y = _emit_sym_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
+                            env[out_ids[0]] = y
+                            is_nchw[out_ids[0]] = is_nchw.get(in_ids[0], False)
+                            is_cf[out_ids[0]] = False
+
+                    elif op_name == "SUB":
+                        opts = tflite.SubOptions()
+                        opts.Init(op.BuiltinOptions().Bytes, op.BuiltinOptions().Pos)
+                        y = ca.broadcasting_sub(to_std(in_ids[0]), to_std(in_ids[1]))
+                        y = _apply_activation(y, opts.FusedActivationFunction())
+                        y = _emit_sym_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
+                        env[out_ids[0]] = y
+                        is_nchw[out_ids[0]] = is_nchw.get(in_ids[0], False)
+                        is_cf[out_ids[0]] = False
+
+                    elif op_name == "MAXIMUM":
+                        y = ca.broadcasting_maximum(to_std(in_ids[0]), to_std(in_ids[1]))
+                        y = _emit_sym_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
+                        env[out_ids[0]] = y
+                        is_nchw[out_ids[0]] = is_nchw.get(in_ids[0], False)
+                        is_cf[out_ids[0]] = False
+
+                    elif op_name == "PAD":
+                        x = to_std(in_ids[0])
+                        paddings = _get_buffer_array(model, sg.Tensors(in_ids[1])).astype(np.uint32).flatten()
+                        y = ca.pad(x, paddings, np.array(0.0, dtype=np.float16))
+                        env[out_ids[0]] = y
+                        is_nchw[out_ids[0]] = False
+                        is_cf[out_ids[0]] = False
+
+                    elif op_name == "SLICE":
+                        x = to_std(in_ids[0])
+                        in_s = np.array(shapes_nhwc[in_ids[0]], dtype=np.int32)
+                        begin = _get_buffer_array(model, sg.Tensors(in_ids[1])).astype(np.int32).flatten()
+                        size = _get_buffer_array(model, sg.Tensors(in_ids[2])).astype(np.int32).flatten()
+                        end = np.where(size < 0, in_s, begin + size).astype(np.int32)
+                        strides = np.ones_like(begin, dtype=np.int32)
+                        y = ca.slice_(x, begin, end, strides)
+                        env[out_ids[0]] = y
+                        is_nchw[out_ids[0]] = False
+                        is_cf[out_ids[0]] = False
+
+                    elif op_name == "STRIDED_SLICE":
+                        opts = tflite.StridedSliceOptions()
+                        opts.Init(op.BuiltinOptions().Bytes, op.BuiltinOptions().Pos)
+                        bm = opts.BeginMask()
+                        em = opts.EndMask()
+                        in_s = shapes_nhwc[in_ids[0]]
+                        begin = _get_buffer_array(model, sg.Tensors(in_ids[1])).astype(np.int32).flatten().copy()
+                        end = _get_buffer_array(model, sg.Tensors(in_ids[2])).astype(np.int32).flatten().copy()
+                        strides = _get_buffer_array(model, sg.Tensors(in_ids[3])).astype(np.int32).flatten().copy()
+                        for d in range(len(in_s)):
+                            if (bm >> d) & 1:
+                                begin[d] = 0
+                            elif begin[d] < 0:
+                                begin[d] += in_s[d]
+                            if (em >> d) & 1:
+                                end[d] = in_s[d]
+                            elif end[d] < 0:
+                                end[d] += in_s[d]
+                        y = ca.slice_(to_std(in_ids[0]), begin, end, strides)
+                        env[out_ids[0]] = y
+                        is_nchw[out_ids[0]] = False
+                        is_cf[out_ids[0]] = False
+
+                    elif op_name == "TRANSPOSE":
+                        if oi in pattern_a_k:
+                            src_tid = pattern_a_k[oi]
+                            out_s = shapes_nhwc[out_ids[0]]  # [1, H, D, M]
+                            env[out_ids[0]] = ca.reshape(to_cf(src_tid), out_s)
+                            is_nchw[out_ids[0]] = False
+                            is_cf[out_ids[0]] = False
+                        elif oi in pattern_a_qv:
+                            src_tid = pattern_a_qv[oi]
+                            out_s = shapes_nhwc[out_ids[0]]  # [1, H, M, D]
+                            h, m_seq, d = out_s[1], out_s[2], out_s[3]
+                            env[out_ids[0]] = ca.transpose(
+                                ca.reshape(to_cf(src_tid), [1, h, d, m_seq]),
+                                np.array([0, 1, 3, 2], dtype=np.uint32),
+                            )
+                            is_nchw[out_ids[0]] = False
+                            is_cf[out_ids[0]] = False
+                        else:
+                            x = to_std(in_ids[0])
+                            if is_nchw.get(in_ids[0], False) and len(shapes_nhwc[in_ids[0]]) == 4:
+                                x = ca.transpose(x, np.array([0, 2, 3, 1], dtype=np.uint32))
+                            perm = _get_buffer_array(model, sg.Tensors(in_ids[1])).astype(np.uint32).flatten()
+                            y = ca.transpose(x, perm)
+                            env[out_ids[0]] = y
+                            is_nchw[out_ids[0]] = False
+                            is_cf[out_ids[0]] = False
+
+                    elif op_name == "UNPACK":
+                        opts = tflite.UnpackOptions()
+                        opts.Init(op.BuiltinOptions().Bytes, op.BuiltinOptions().Pos)
+                        num = opts.Num()
+                        axis = opts.Axis()
+                        parts = ca.split(to_std(in_ids[0]), np.ones((num,), dtype=np.uint32), axis)
+                        for oid, part in zip(out_ids, parts):
+                            env[oid] = ca.reshape(part, shapes_nhwc[oid])
+                            is_nchw[oid] = False
+                            is_cf[oid] = False
+
+                    elif op_name == "CUSTOM" and custom_name == "TFLite_Detection_PostProcess":
+                        c_opts = flexbuffers.Loads(op.CustomOptionsAsNumpy().tobytes())
+                        y_scale = float(c_opts.get("y_scale", 10.0))
+                        x_scale = float(c_opts.get("x_scale", 10.0))
+                        h_scale = float(c_opts.get("h_scale", 5.0))
+                        w_scale = float(c_opts.get("w_scale", 5.0))
+                        score_thresh = float(c_opts.get("nms_score_threshold", 0.3))
+                        iou_thresh = float(c_opts.get("nms_iou_threshold", 0.6))
+                        max_det = int(c_opts.get("max_detections", 10))
+                        num_anchors = shapes_nhwc[in_ids[0]][1]
+                        num_fg = shapes_nhwc[in_ids[1]][2] - 1
+
+                        boxes_raw = get_val(in_ids[0])  # [1, A, 4] fp16
+                        scores_raw = get_val(in_ids[1])  # [1, A, C+1] fp16
+                        anchors_t = sg.Tensors(in_ids[2])
+                        anchors_arr = _get_buffer_array(model, anchors_t)
+                        anchors_q = _get_tensor_quant(anchors_t)
+                        if anchors_q is not None:
+                            anchors_f = (
+                                (anchors_arr.astype(np.float32) - anchors_q["zps"])
+                                * anchors_q["scales"]
+                            ).astype(np.float16)
+                        else:
+                            anchors_f = anchors_arr.astype(np.float16)
+                        ay = ca.constant.constant(anchors_f[:, 0])
+                        ax = ca.constant.constant(anchors_f[:, 1])
+                        ah = ca.constant.constant(anchors_f[:, 2])
+                        aw = ca.constant.constant(anchors_f[:, 3])
+
+                        b2 = ca.reshape(boxes_raw, [num_anchors, 4])
+                        ty, tx, th, tw = ca.split(
+                            b2, np.array([1, 1, 1, 1], dtype=np.uint32), 1
+                        )
+                        ty = ca.reshape(ty, [num_anchors])
+                        tx = ca.reshape(tx, [num_anchors])
+                        th = ca.reshape(th, [num_anchors])
+                        tw = ca.reshape(tw, [num_anchors])
+
+                        yc = ca.broadcasting_add(
+                            ca.broadcasting_mul(
+                                ca.broadcasting_mul(ty, np.float16(1.0 / y_scale)), ah
+                            ),
+                            ay,
+                        )
+                        xc = ca.broadcasting_add(
+                            ca.broadcasting_mul(
+                                ca.broadcasting_mul(tx, np.float16(1.0 / x_scale)), aw
+                            ),
+                            ax,
+                        )
+                        h_box = ca.broadcasting_mul(
+                            ca.exp(ca.broadcasting_mul(th, np.float16(1.0 / h_scale))), ah
+                        )
+                        w_box = ca.broadcasting_mul(
+                            ca.exp(ca.broadcasting_mul(tw, np.float16(1.0 / w_scale))), aw
+                        )
+                        half = np.float16(0.5)
+                        ymin_all = ca.broadcasting_sub(yc, ca.broadcasting_mul(h_box, half))
+                        xmin_all = ca.broadcasting_sub(xc, ca.broadcasting_mul(w_box, half))
+                        ymax_all = ca.broadcasting_add(yc, ca.broadcasting_mul(h_box, half))
+                        xmax_all = ca.broadcasting_add(xc, ca.broadcasting_mul(w_box, half))
+                        decoded_boxes = ca.concat(
+                            1,
+                            [
+                                ca.reshape(ymin_all, [num_anchors, 1]),
+                                ca.reshape(xmin_all, [num_anchors, 1]),
+                                ca.reshape(ymax_all, [num_anchors, 1]),
+                                ca.reshape(xmax_all, [num_anchors, 1]),
+                            ],
+                        )
+
+                        scores_fg = ca.slice_(
+                            scores_raw,
+                            np.array([0, 0, 1], dtype=np.int32),
+                            np.array([1, num_anchors, num_fg + 1], dtype=np.int32),
+                            np.array([1, 1, 1], dtype=np.int32),
+                        )
+                        max_scores = ca.reshape(ca.reduce_max(scores_fg, [-1]), [num_anchors])
+                        best_classes = ca.reshape(ca.argmax(scores_fg, -1), [num_anchors])
+
+                        k_top = min(32, num_anchors)
+                        order = ca.argsort(max_scores, 0, True, False)
+                        top_idx = ca.cast(
+                            ca.slice_(
+                                order,
+                                np.array([0], dtype=np.int32),
+                                np.array([k_top], dtype=np.int32),
+                                np.array([1], dtype=np.int32),
+                            ),
+                            ca.int32,
+                        )
+                        top_scores = ca.gather_along_axis(max_scores, top_idx, 0)
+                        top_classes = ca.cast(
+                            ca.gather_along_axis(best_classes, top_idx, 0), ca.float16
+                        )
+                        top_boxes = ca.gather_nd(
+                            decoded_boxes, ca.reshape(top_idx, [k_top, 1])
+                        )
+
+                        ymins = ca.reshape(
+                            ca.slice_(
+                                top_boxes,
+                                np.array([0, 0], dtype=np.int32),
+                                np.array([k_top, 1], dtype=np.int32),
+                                np.array([1, 1], dtype=np.int32),
+                            ),
+                            [k_top],
+                        )
+                        xmins = ca.reshape(
+                            ca.slice_(
+                                top_boxes,
+                                np.array([0, 1], dtype=np.int32),
+                                np.array([k_top, 2], dtype=np.int32),
+                                np.array([1, 1], dtype=np.int32),
+                            ),
+                            [k_top],
+                        )
+                        ymaxs = ca.reshape(
+                            ca.slice_(
+                                top_boxes,
+                                np.array([0, 2], dtype=np.int32),
+                                np.array([k_top, 3], dtype=np.int32),
+                                np.array([1, 1], dtype=np.int32),
+                            ),
+                            [k_top],
+                        )
+                        xmaxs = ca.reshape(
+                            ca.slice_(
+                                top_boxes,
+                                np.array([0, 3], dtype=np.int32),
+                                np.array([k_top, 4], dtype=np.int32),
+                                np.array([1, 1], dtype=np.int32),
+                            ),
+                            [k_top],
+                        )
+                        areas = ca.broadcasting_mul(
+                            ca.relu(ca.broadcasting_sub(ymaxs, ymins)),
+                            ca.relu(ca.broadcasting_sub(xmaxs, xmins)),
+                        )
+                        tril_mask = ca.constant.constant(
+                            np.tril(np.ones((k_top, k_top), dtype=np.float16), k=-1)
+                        )
+                        y0_c = ca.reshape(ymins, [k_top, 1])
+                        x0_c = ca.reshape(xmins, [k_top, 1])
+                        y1_c = ca.reshape(ymaxs, [k_top, 1])
+                        x1_c = ca.reshape(xmaxs, [k_top, 1])
+                        a_c = ca.reshape(areas, [k_top, 1])
+
+                        iy0 = ca.broadcasting_maximum(y0_c, ca.reshape(ymins, [1, k_top]))
+                        ix0 = ca.broadcasting_maximum(x0_c, ca.reshape(xmins, [1, k_top]))
+                        iy1 = ca.broadcasting_minimum(y1_c, ca.reshape(ymaxs, [1, k_top]))
+                        ix1 = ca.broadcasting_minimum(x1_c, ca.reshape(xmaxs, [1, k_top]))
+                        inter = ca.broadcasting_mul(
+                            ca.relu(ca.broadcasting_sub(iy1, iy0)),
+                            ca.relu(ca.broadcasting_sub(ix1, ix0)),
+                        )
+                        union = ca.broadcasting_add(
+                            ca.broadcasting_sub(
+                                ca.broadcasting_add(a_c, ca.reshape(areas, [1, k_top])),
+                                inter,
+                            ),
+                            np.float16(1e-4),
+                        )
+                        iou_mat = ca.broadcasting_divide(inter, union)
+                        same_cls = ca.cast(
+                            ca.broadcasting_equal(
+                                ca.reshape(top_classes, [k_top, 1]),
+                                ca.reshape(top_classes, [1, k_top]),
+                            ),
+                            ca.float16,
+                        )
+                        iou_masked = ca.broadcasting_mul(
+                            ca.broadcasting_mul(iou_mat, tril_mask), same_cls
+                        )
+                        max_iou = ca.reshape(ca.reduce_max(iou_masked, [1]), [k_top])
+                        keep_mask = ca.broadcasting_and(
+                            ca.broadcasting_greater(
+                                np.float16(iou_thresh + 1e-3), max_iou
+                            ),
+                            ca.broadcasting_greater(
+                                top_scores, np.float16(score_thresh - 1e-3)
+                            ),
+                        )
+                        kept_scores = ca.broadcasting_where(
+                            keep_mask, top_scores, np.float16(0.0)
+                        )
+                        sel_order = ca.argsort(kept_scores, 0, True, False)
+                        sel_idx = ca.cast(
+                            ca.slice_(
+                                sel_order,
+                                np.array([0], dtype=np.int32),
+                                np.array([max_det], dtype=np.int32),
+                                np.array([1], dtype=np.int32),
+                            ),
+                            ca.int32,
+                        )
+                        det_boxes = ca.reshape(
+                            ca.gather_nd(top_boxes, ca.reshape(sel_idx, [max_det, 1])),
+                            [1, max_det, 4],
+                        )
+                        det_classes = ca.reshape(
+                            ca.gather_along_axis(top_classes, sel_idx, 0), [1, max_det]
+                        )
+                        det_scores = ca.reshape(
+                            ca.gather_along_axis(kept_scores, sel_idx, 0), [1, max_det]
+                        )
+                        det_num = ca.reshape(
+                            ca.reduce_sum(
+                                ca.cast(
+                                    ca.broadcasting_greater(det_scores, np.float16(0.0)),
+                                    ca.float16,
+                                ),
+                                [1],
+                            ),
+                            [1],
+                        )
+                        env[out_ids[0]] = ca.cast(det_boxes, ca.float32)
+                        env[out_ids[1]] = ca.cast(det_classes, ca.float32)
+                        env[out_ids[2]] = ca.cast(det_scores, ca.float32)
+                        env[out_ids[3]] = ca.cast(det_num, ca.float32)
+                        for oid in out_ids:
+                            is_nchw[oid] = False
+
+                    else:
+                        raise NotImplementedError(f"Unsupported TFLite op: {op_name}")
+
+                out_dict = OrderedDict()
+                for i, oid in enumerate(out_indices):
+                    out_t = sg.Tensors(oid)
+                    ov = to_std(oid) if is_cf.get(oid, False) else env[oid]
+                    if is_nchw.get(oid, False) and len(shapes_nhwc[oid]) == 4:
+                        ov = ca.transpose(ov, np.array([0, 2, 3, 1], dtype=np.uint32))
+                    ov = _quantize_output(ov, _get_tensor_quant(out_t), out_t.Type())
+                    name = "output" if len(out_indices) == 1 else f"output_{i}"
+                    out_dict[name] = _ops.unwrap_value(ov)
+            graph_op.set_outputs_spec_from_dict(out_dict)
+
+        if output_aimodel.exists():
+            shutil.rmtree(output_aimodel)
+        output_aimodel.parent.mkdir(parents=True, exist_ok=True)
+        prog = ca.AIProgram(mod)
+        prog.save_asset(output_aimodel)
+        print(f"Wrote {output_aimodel}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Convert quantized TFLite model directly to CoreAI .aimodel"
+    )
+    parser.add_argument("input_tflite", type=Path, help="Input quantized .tflite path")
+    parser.add_argument("output_aimodel", type=Path, help="Output .aimodel directory")
+    parser.add_argument(
+        "--no-symmetric",
+        action="store_true",
+        help="Disable symmetric W8A8 activation quant/dequant insertion",
+    )
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=1,
+        help="Static batch size to export (replaces leading dim 1 on inputs/activations)",
+    )
+    args = parser.parse_args()
+    convert_tflite_to_coreai(
+        args.input_tflite,
+        args.output_aimodel,
+        symmetric_w8a8=not args.no_symmetric,
+        batch_size=args.batch_size,
+    )
+
+
+if __name__ == "__main__":
+    main()

@@ -23,6 +23,7 @@ WITH_SAMSUNG?=0
 WITH_PIXEL?=0
 WITH_MEDIATEK?=0
 WITH_APPLE?=0
+WITH_COREAI?=0
 
 include tools/common.mk
 include tools/formatter/format.mk
@@ -33,6 +34,7 @@ include mobile_back_samsung/samsung_backend.mk
 include mobile_back_qti/make/qti_backend.mk
 include mobile_back_pixel/pixel_backend.mk
 include mobile_back_apple/apple_backend.mk
+include mobile_back_apple_coreai/coreai_backend.mk
 
 include flutter/flutter.mk
 

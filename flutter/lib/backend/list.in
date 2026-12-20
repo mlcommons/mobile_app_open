@@ -6,6 +6,7 @@ const _backendsList = [
   'MEDIATEK_TAG',
   'PIXEL_TAG',
   'QTI_TAG',
+  'COREAI_TAG',
   'APPLE_TAG',
   'TFLITE_TAG',
 ];

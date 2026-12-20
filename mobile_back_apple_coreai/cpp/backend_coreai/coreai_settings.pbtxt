@@ -1,0 +1,194 @@
+# proto-file: flutter/cpp/proto/backend_setting.proto
+# proto-message: BackendSetting
+
+common_setting {
+  id: "num_threads"
+  name: "Number of threads"
+  value {
+    value: "4"
+    name: "4 threads"
+  }
+}
+
+benchmark_setting {
+  benchmark_id: "image_classification_v2"
+  framework: "Core AI"
+  custom_setting {
+    id: "data-format"
+    value: "NCHW"
+  }
+  delegate_choice: {
+    delegate_name: "ANE"
+    accelerator_name: "ane"
+    accelerator_desc: "Apple Neural Engine"
+    model_file: {
+      model_path: "local:///coreai/mobilenetv4_tflite_w8a8.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+  }
+  delegate_choice: {
+    delegate_name: "GPU"
+    accelerator_name: "gpu"
+    accelerator_desc: "GPU"
+    model_file: {
+      model_path: "local:///coreai/mobilenetv4_tflite_w8a8.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+  }
+  delegate_choice: {
+    delegate_name: "Auto"
+    accelerator_name: "all"
+    accelerator_desc: "ANE & GPU & CPU"
+    model_file: {
+      model_path: "local:///coreai/mobilenetv4_tflite_w8a8.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+  }
+  delegate_selected: "ANE"
+}
+
+benchmark_setting {
+  benchmark_id: "image_segmentation_v2"
+  framework: "Core AI"
+  custom_setting {
+    id: "data-format"
+    value: "NCHW"
+  }
+  delegate_choice: {
+    delegate_name: "GPU"
+    accelerator_name: "gpu"
+    accelerator_desc: "GPU"
+    model_file: {
+      model_path: "local:///coreai/mosaic_w8a8.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+  }
+  delegate_choice: {
+    delegate_name: "ANE"
+    accelerator_name: "ane"
+    accelerator_desc: "Apple Neural Engine"
+    model_file: {
+      model_path: "local:///coreai/mosaic_w8a8.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+  }
+  delegate_choice: {
+    delegate_name: "Auto"
+    accelerator_name: "all"
+    accelerator_desc: "ANE & GPU & CPU"
+    model_file: {
+      model_path: "local:///coreai/mosaic_w8a8.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+  }
+  delegate_selected: "GPU"
+}
+
+benchmark_setting {
+  benchmark_id: "super_resolution"
+  framework: "Core AI"
+  custom_setting {
+    id: "data-format"
+    value: "NCHW"
+  }
+  delegate_choice: {
+    delegate_name: "GPU"
+    accelerator_name: "gpu"
+    accelerator_desc: "GPU"
+    model_file: {
+      model_path: "local:///coreai/edsr_w8a8.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+  }
+  delegate_choice: {
+    delegate_name: "ANE"
+    accelerator_name: "ane"
+    accelerator_desc: "Apple Neural Engine"
+    model_file: {
+      model_path: "local:///coreai/edsr_w8a8.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+  }
+  delegate_choice: {
+    delegate_name: "Auto"
+    accelerator_name: "all"
+    accelerator_desc: "ANE & GPU & CPU"
+    model_file: {
+      model_path: "local:///coreai/edsr_w8a8.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+  }
+  delegate_selected: "GPU"
+}
+
+benchmark_setting {
+  benchmark_id: "image_classification_offline_v2"
+  framework: "Core AI"
+  custom_setting {
+    id: "data-format"
+    value: "NCHW"
+  }
+  delegate_choice: {
+    delegate_name: "ANE"
+    accelerator_name: "ane"
+    accelerator_desc: "Apple Neural Engine"
+    model_file: {
+      model_path: "local:///coreai/mobilenetv4_tflite_w8a8_b4.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+    batch_size: 4
+  }
+  delegate_selected: "ANE"
+}
+
+benchmark_setting {
+  benchmark_id: "object_detection"
+  framework: "Core AI"
+  custom_setting {
+    id: "data-format"
+    value: "NCHW"
+  }
+  delegate_choice: {
+    delegate_name: "ANE"
+    accelerator_name: "ane"
+    accelerator_desc: "Apple Neural Engine"
+    model_file: {
+      model_path: "local:///coreai/mobiledet_w8a8.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+  }
+  delegate_choice: {
+    delegate_name: "GPU"
+    accelerator_name: "gpu"
+    accelerator_desc: "GPU"
+    model_file: {
+      model_path: "local:///coreai/mobiledet_w8a8.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+  }
+  delegate_selected: "ANE"
+}
+
+benchmark_setting {
+  benchmark_id: "natural_language_processing"
+  framework: "Core AI"
+  delegate_choice: {
+    delegate_name: "ANE"
+    accelerator_name: "ane"
+    accelerator_desc: "Apple Neural Engine"
+    model_file: {
+      model_path: "local:///coreai/mobilebert_w8a8.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+  }
+  delegate_choice: {
+    delegate_name: "GPU"
+    accelerator_name: "gpu"
+    accelerator_desc: "GPU"
+    model_file: {
+      model_path: "local:///coreai/mobilebert_w8a8.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+  }
+  delegate_selected: "ANE"
+}
