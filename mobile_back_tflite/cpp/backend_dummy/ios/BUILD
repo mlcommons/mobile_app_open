@@ -37,6 +37,27 @@ apple_xcframework(
 )
 
 # This target is required to have the same name
+# as the true coreai backend.
+# Otherwise xcode will fail to build the app.
+apple_xcframework(
+    name = "libcoreaibackend",
+    bundle_id = "com.mlcommons.inference.backend-coreai-dummy",
+    exported_symbols_lists = ["//flutter/cpp/c:exported_symbols.lds"],
+    infoplists = ["//flutter/cpp/flutter:BackendBridgeInfo.plist"],
+    ios = {
+        "simulator": ["x86_64"],
+        "device": ["arm64"],
+    },
+    minimum_os_versions = {
+        "ios": "13.1",
+        "macos": "13.1",
+    },
+    deps = [
+        "//mobile_back_tflite/cpp/backend_dummy:dummy_backend",
+    ],
+)
+
+# This target is required to have the same name
 # as the true coreml backend.
 # Otherwise xcode will fail to build the app.
 apple_xcframework(
