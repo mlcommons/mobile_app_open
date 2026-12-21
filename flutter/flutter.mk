@@ -14,6 +14,7 @@
 ##########################################################################
 
 include flutter/ios/ios.mk
+include flutter/macos/macos.mk
 include flutter/windows/windows.mk
 include flutter/android/android.mk
 include flutter/cpp/binary/cmdline.mk

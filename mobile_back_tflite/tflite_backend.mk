@@ -21,6 +21,8 @@ ifeq (${WITH_TFLITE},1)
   backend_tflite_android_target=//mobile_back_tflite/cpp/backend_tflite:libtflitebackend.so
   backend_tflite_ios_target=//mobile_back_tflite/cpp/backend_tflite/ios:libtflitebackend
   backend_tflite_ios_zip=${BAZEL_LINKS_PREFIX}bin/mobile_back_tflite/cpp/backend_tflite/ios/libtflitebackend.xcframework.zip
+  backend_tflite_macos_files=${BAZEL_LINKS_PREFIX}bin/mobile_back_tflite/cpp/backend_tflite/libtflitebackend.dylib
+  backend_tflite_macos_target=//mobile_back_tflite/cpp/backend_tflite:libtflitebackend.dylib
   backend_tflite_filename=libtflitebackend
 else
   # xcode will give you an error if a backend is specified in xcode config but the file is missing

@@ -99,6 +99,25 @@ build:ios --cxxopt=-fobjc-arc
 build:ios --copt=-DEIGEN_NOEXCEPTIONS_OVERRIDE
 build:ios --cxxopt=-DEIGEN_NOEXCEPTIONS_OVERRIDE
 
+# macOS configs
+# The desktop build links plain dylibs rather than an xcframework: the app
+# resolves them beside its executable, so there is no framework bundle to
+# build. Minimum is 12.0 to match the Xcode project (Xcode 27.3 rejects
+# anything below it).
+build:macos --apple_platform_type=macos
+build:macos --cpu=darwin_arm64
+build:macos --copt=-w
+build:macos --host_copt=-w
+build:macos --cxxopt=-std=c++17
+build:macos --host_cxxopt=-std=c++17
+build:macos --cxxopt=-xobjective-c++
+build:macos --copt=-Wno-c++11-narrowing
+# Xcode 26+ (Clang 21) forbids specializing std::is_signed; suppress for TF 2.14
+build:macos --copt=-Wno-invalid-specialization
+build:macos --cxxopt=-fobjc-arc
+build:macos --copt=-DEIGEN_NOEXCEPTIONS_OVERRIDE
+build:macos --cxxopt=-DEIGEN_NOEXCEPTIONS_OVERRIDE
+
 # Windows configs
 
 # Make sure to include as little of windows.h as possible

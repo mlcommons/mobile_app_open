@@ -11,97 +11,97 @@ PODS:
     - FlutterMacOS
   - device_info_plus (0.0.1):
     - FlutterMacOS
-  - Firebase/AppCheck (12.19.3):
+  - Firebase/AppCheck (12.15.0):
     - Firebase/CoreOnly
-    - FirebaseAppCheck (~> 12.19.0)
-  - Firebase/Auth (12.19.3):
+    - FirebaseAppCheck (~> 12.15.0)
+  - Firebase/Auth (12.15.0):
     - Firebase/CoreOnly
-    - FirebaseAuth (~> 12.19.0)
-  - Firebase/CoreOnly (12.19.3):
-    - FirebaseCore (~> 12.19.3)
-  - Firebase/Crashlytics (12.19.3):
+    - FirebaseAuth (~> 12.15.0)
+  - Firebase/CoreOnly (12.15.0):
+    - FirebaseCore (~> 12.15.0)
+  - Firebase/Crashlytics (12.15.0):
     - Firebase/CoreOnly
-    - FirebaseCrashlytics (~> 12.19.0)
-  - Firebase/Storage (12.19.3):
+    - FirebaseCrashlytics (~> 12.15.0)
+  - Firebase/Storage (12.15.0):
     - Firebase/CoreOnly
-    - FirebaseStorage (~> 12.19.0)
-  - firebase_app_check (0.4.9):
-    - Firebase/AppCheck (~> 12.19.3)
-    - Firebase/CoreOnly (~> 12.19.3)
+    - FirebaseStorage (~> 12.15.0)
+  - firebase_app_check (0.4.5):
+    - Firebase/AppCheck (~> 12.15.0)
+    - Firebase/CoreOnly (~> 12.15.0)
     - firebase_core
     - FlutterMacOS
-  - firebase_auth (6.7.1):
-    - Firebase/Auth (~> 12.19.3)
-    - Firebase/CoreOnly (~> 12.19.3)
+  - firebase_auth (6.5.4):
+    - Firebase/Auth (~> 12.15.0)
+    - Firebase/CoreOnly (~> 12.15.0)
     - firebase_core
     - FlutterMacOS
-  - firebase_core (4.15.2):
-    - Firebase/CoreOnly (~> 12.19.3)
+  - firebase_core (4.11.0):
+    - Firebase/CoreOnly (~> 12.15.0)
     - FlutterMacOS
-  - firebase_crashlytics (5.4.1):
-    - Firebase/CoreOnly (~> 12.19.3)
-    - Firebase/Crashlytics (~> 12.19.3)
+  - firebase_crashlytics (5.2.4):
+    - Firebase/CoreOnly (~> 12.15.0)
+    - Firebase/Crashlytics (~> 12.15.0)
     - firebase_core
     - FlutterMacOS
-  - firebase_storage (13.6.1):
-    - Firebase/CoreOnly (~> 12.19.3)
-    - Firebase/Storage (~> 12.19.3)
+  - firebase_storage (13.4.3):
+    - Firebase/CoreOnly (~> 12.15.0)
+    - Firebase/Storage (~> 12.15.0)
     - firebase_core
     - FlutterMacOS
-  - FirebaseAppCheck (12.19.0):
+  - FirebaseAppCheck (12.15.0):
     - AppCheckCore (~> 11.3)
-    - FirebaseAppCheckInterop (~> 12.19.0)
-    - FirebaseCore (~> 12.19.0)
+    - FirebaseAppCheckInterop (~> 12.15.0)
+    - FirebaseCore (~> 12.15.0)
     - GoogleUtilities/Environment (~> 8.1)
     - GoogleUtilities/UserDefaults (~> 8.1)
-  - FirebaseAppCheckInterop (12.19.0)
-  - FirebaseAuth (12.19.0):
-    - FirebaseAppCheckInterop (~> 12.19.0)
-    - FirebaseAuthInterop (~> 12.19.0)
-    - FirebaseCore (~> 12.19.0)
-    - FirebaseCoreExtension (~> 12.19.0)
+  - FirebaseAppCheckInterop (12.15.0)
+  - FirebaseAuth (12.15.0):
+    - FirebaseAppCheckInterop (~> 12.15.0)
+    - FirebaseAuthInterop (~> 12.15.0)
+    - FirebaseCore (~> 12.15.0)
+    - FirebaseCoreExtension (~> 12.15.0)
     - GoogleUtilities/AppDelegateSwizzler (~> 8.1)
     - GoogleUtilities/Environment (~> 8.1)
     - GTMSessionFetcher/Core (< 6.0, >= 3.4)
     - RecaptchaInterop (~> 101.0)
-  - FirebaseAuthInterop (12.19.0)
-  - FirebaseCore (12.19.3):
-    - FirebaseCoreInternal (~> 12.19.0)
+  - FirebaseAuthInterop (12.15.0)
+  - FirebaseCore (12.15.0):
+    - FirebaseCoreInternal (~> 12.15.0)
     - GoogleUtilities/Environment (~> 8.1)
     - GoogleUtilities/Logger (~> 8.1)
-  - FirebaseCoreExtension (12.19.0):
-    - FirebaseCore (~> 12.19.0)
-  - FirebaseCoreInternal (12.19.0):
+  - FirebaseCoreExtension (12.15.0):
+    - FirebaseCore (~> 12.15.0)
+  - FirebaseCoreInternal (12.15.0):
     - "GoogleUtilities/NSData+zlib (~> 8.1)"
-  - FirebaseCrashlytics (12.19.0):
-    - FirebaseCore (~> 12.19.0)
-    - FirebaseInstallations (~> 12.19.0)
-    - FirebaseRemoteConfigInterop (~> 12.19.0)
-    - FirebaseSessions (~> 12.19.0)
+  - FirebaseCrashlytics (12.15.0):
+    - FirebaseCore (~> 12.15.0)
+    - FirebaseInstallations (~> 12.15.0)
+    - FirebaseRemoteConfigInterop (~> 12.15.0)
+    - FirebaseSessions (~> 12.15.0)
     - GoogleDataTransport (~> 10.1)
     - GoogleUtilities/Environment (~> 8.1)
     - nanopb (~> 3.30910.0)
     - PromisesObjC (~> 2.4)
-  - FirebaseInstallations (12.19.0):
-    - FirebaseCore (~> 12.19.0)
+  - FirebaseInstallations (12.15.0):
+    - FirebaseCore (~> 12.15.0)
     - GoogleUtilities/Environment (~> 8.1)
     - GoogleUtilities/UserDefaults (~> 8.1)
     - PromisesObjC (~> 2.4)
-  - FirebaseRemoteConfigInterop (12.19.0)
-  - FirebaseSessions (12.19.0):
-    - FirebaseCore (~> 12.19.0)
-    - FirebaseCoreExtension (~> 12.19.0)
-    - FirebaseInstallations (~> 12.19.0)
+  - FirebaseRemoteConfigInterop (12.15.0)
+  - FirebaseSessions (12.15.0):
+    - FirebaseCore (~> 12.15.0)
+    - FirebaseCoreExtension (~> 12.15.0)
+    - FirebaseInstallations (~> 12.15.0)
     - GoogleDataTransport (~> 10.1)
     - GoogleUtilities/Environment (~> 8.1)
     - GoogleUtilities/UserDefaults (~> 8.1)
     - nanopb (~> 3.30910.0)
     - PromisesSwift (~> 2.1)
-  - FirebaseStorage (12.19.0):
-    - FirebaseAppCheckInterop (~> 12.19.0)
-    - FirebaseAuthInterop (~> 12.19.0)
-    - FirebaseCore (~> 12.19.0)
-    - FirebaseCoreExtension (~> 12.19.0)
+  - FirebaseStorage (12.15.0):
+    - FirebaseAppCheckInterop (~> 12.15.0)
+    - FirebaseAuthInterop (~> 12.15.0)
+    - FirebaseCore (~> 12.15.0)
+    - FirebaseCoreExtension (~> 12.15.0)
     - GoogleUtilities/Environment (~> 8.1)
     - GTMSessionFetcher/Core (< 6.0, >= 3.4)
   - FlutterMacOS (1.0.0)
@@ -227,24 +227,24 @@ SPEC CHECKSUMS:
   AppCheckCore: be8fce5469f68d7f6a29aa94b25f097409ff7fdc
   desktop_webview_auth: d7fba72ef3ee2292cf66d464eede3c1a4690da83
   device_info_plus: 4fb280989f669696856f8b129e4a5e3cd6c48f76
-  Firebase: e3c5ab38229ae085490d02398d97b9f5374bbe6e
-  firebase_app_check: c49173cb04cc68027e09b8ec01708905f71a6fbd
-  firebase_auth: aa704c5236dfab565e7f7d22ef430625ca160be7
-  firebase_core: 5485e8b7b603b68dc2ea8137f392820ba7550274
-  firebase_crashlytics: e66b2223bd7c7d895b8153edff7cc911ceef5dea
-  firebase_storage: 048f6973427ad6f6cdf8e90697a77e2fd27f0ae6
-  FirebaseAppCheck: d8e84486d3502e42f7807e05562605d800043e5b
-  FirebaseAppCheckInterop: bd4b791ffaed7ae719304af6369d243ddee5e4a0
-  FirebaseAuth: 8c38236f67e5e3dd6aacf3e0c46b3eed31e9c820
-  FirebaseAuthInterop: f1ad187a0052276ad49a990538accfdf36fc595d
-  FirebaseCore: ab948de5d99e69aeed3cd6f5ace263ce795b2559
-  FirebaseCoreExtension: 201c78d7491a273d61d8afbf491214276a951e6d
-  FirebaseCoreInternal: 656b1c2fd5a1c5976183dc54b73deda78fb26ee3
-  FirebaseCrashlytics: 5c8e09beebcd41913b35250cd0e533b58e4961a0
-  FirebaseInstallations: f70a49eed611f5602f373e40974b3b01556ac217
-  FirebaseRemoteConfigInterop: 90659b3cac8f6de884f2d930fbdbeb711533e142
-  FirebaseSessions: 39bcaa7c16b5d8b91d58f495f29ce2988d2f915c
-  FirebaseStorage: 357354fbde2ba62983c0fe5d9cf10155046b5404
+  Firebase: a8539b633d474fbeb654c7043f9c1649e274045b
+  firebase_app_check: 12ec397242927eb45777c27ddb8b7fc13dde2870
+  firebase_auth: ad37e394441bddc740c270d1ba60b9619a5b59ea
+  firebase_core: 4922bf7ac16c97fb67008a1a00842059b345b0d9
+  firebase_crashlytics: 19f80c1dc5714b85cd916695dbb8618666c38566
+  firebase_storage: f7bd55151d12b97e0f1b7f34579d4c3383138c4f
+  FirebaseAppCheck: 29d81a8b4a1bf0273c04a1ffe1532aceabc9e7a8
+  FirebaseAppCheckInterop: 5083c9acf65f206832fe659e1c676b7bc3d55e8a
+  FirebaseAuth: 6d1d4e5875d93f82e669bee6b05a70a642025b58
+  FirebaseAuthInterop: 0778f5f24d6cccd6d67ef45832fe9c67a0b944ea
+  FirebaseCore: 2e86a4ea1684d4381707069e4a6d89ac808e901e
+  FirebaseCoreExtension: 10d2a627977b39418759ad88ada80fbbd34f1c4f
+  FirebaseCoreInternal: 6ab6a02c94446c026d2cf35cf5383842ebaa4992
+  FirebaseCrashlytics: 87e76cc33259b076dd1f96cd829db76849338e08
+  FirebaseInstallations: eb29ccbf64eaedf86fd5b2ccc7fabde567660b52
+  FirebaseRemoteConfigInterop: 7e3d57ce4b1e958bb1d15403faa7178f46bbb5b7
+  FirebaseSessions: acfe7eadca47cda94ac86592737204581bb1abf6
+  FirebaseStorage: 949f0a5a8d8a77fff68ec8733057dc76a0e08179
   FlutterMacOS: d0db08ddef1a9af05a5ec4b724367152bb0500b1
   GoogleDataTransport: a24e58982ab3ba2f64d79613e027fe7f57e88539
   GoogleUtilities: 7dc09b3fa9ecb5c2298b952313d14628b61b9da3
