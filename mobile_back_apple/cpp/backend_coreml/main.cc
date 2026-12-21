@@ -264,7 +264,7 @@ mlperf_backend_ptr_t mlperf_backend_create(
   }
 
   // Load the model.
-  NSError* error;
+  NSError* error = nil;
   CoreMLExecutor* coreMLExecutor =
       [[CoreMLExecutor alloc] initWithModelPath:model_path
                                       batchSize:configs->batch_size
