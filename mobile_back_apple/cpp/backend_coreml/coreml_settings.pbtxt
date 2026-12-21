@@ -231,15 +231,15 @@ benchmark_setting {
     accelerator_desc: "CPU and Neural Engine"
     model_file: {
       model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/text_encoder.mlpackage.zip"
-      model_checksum: "34b912e56ee40bd1ceaf6d55e5fc35a4"
+      model_checksum: "25fa87276e82bccd43624f81dee712b6"
     }
     model_file: {
       model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/unet_w8.mlpackage.zip"
-      model_checksum: "1b8aa4c43f507f3918c2c576341c8d23"
+      model_checksum: "07bae1272b6eb23fc648376e37932060"
     }
     model_file: {
       model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/vae_decoder.mlpackage.zip"
-      model_checksum: "d89a450fc5e5c97f4237a6379af25eec"
+      model_checksum: "73447a20c372758f09350deeb8bdb550"
     }
   }
   delegate_selected: "CPU & ANE"
@@ -266,31 +266,31 @@ benchmark_setting {
     accelerator_desc: "CPU and Apple Neural Engine"
     model_file: {
       model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/llama8b_lutm_c0_ane.mlpackage.zip"
-      model_checksum: "fdf088575c8506512a442688831180ee"
+      model_checksum: "9cdf615f34a6f1407bcf1141a2a9095d"
     }
     model_file: {
       model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/llama8b_lutm_c1_ane.mlpackage.zip"
-      model_checksum: "b132e8f43a80410713886c743c16be39"
+      model_checksum: "812203e0be902cdfc2836fe4bbc89590"
     }
     model_file: {
       model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/llama8b_lutm_c2_ane.mlpackage.zip"
-      model_checksum: "548e70a7015005e321070c75bbd3e5b0"
+      model_checksum: "93b9fc1f081e9a759ca3682f352f492a"
     }
     model_file: {
       model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/llama8b_lutm_c3_ane.mlpackage.zip"
-      model_checksum: "8e146322ea1b5191cb5dec4386460d4c"
+      model_checksum: "90cab9936ba712c05e7794d2f706ec0d"
     }
     model_file: {
       model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/llama8b_lutm_c4_ane.mlpackage.zip"
-      model_checksum: "cef79b8ac1ed2559c021b41985a3d045"
+      model_checksum: "736e4ad005f640e627e2225f78cf48f9"
     }
     model_file: {
       model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/llama8b_lutm_c5_ane.mlpackage.zip"
-      model_checksum: "13303c9b1372204125a86c5ed7f1e428"
+      model_checksum: "db49842b27ebba1ebec754b798a34bd8"
     }
     model_file: {
       model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/llama8b_lutm_c6_ane.mlpackage.zip"
-      model_checksum: "adef07ca567a642a4b2fd84477320bf9"
+      model_checksum: "7c5bf24c9f97ee2ef5ecd245a6c0622b"
     }
     model_file: {
       model_path: "https://mobile.mlcommons-storage.org/app-resources/datasets/v6_0/llama3_1b.spm.model"
@@ -321,31 +321,31 @@ benchmark_setting {
     accelerator_desc: "CPU and Apple Neural Engine"
     model_file: {
       model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/llama8b_lutm_c0_ane.mlpackage.zip"
-      model_checksum: "fdf088575c8506512a442688831180ee"
+      model_checksum: "9cdf615f34a6f1407bcf1141a2a9095d"
     }
     model_file: {
       model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/llama8b_lutm_c1_ane.mlpackage.zip"
-      model_checksum: "b132e8f43a80410713886c743c16be39"
+      model_checksum: "812203e0be902cdfc2836fe4bbc89590"
     }
     model_file: {
       model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/llama8b_lutm_c2_ane.mlpackage.zip"
-      model_checksum: "548e70a7015005e321070c75bbd3e5b0"
+      model_checksum: "93b9fc1f081e9a759ca3682f352f492a"
     }
     model_file: {
       model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/llama8b_lutm_c3_ane.mlpackage.zip"
-      model_checksum: "8e146322ea1b5191cb5dec4386460d4c"
+      model_checksum: "90cab9936ba712c05e7794d2f706ec0d"
     }
     model_file: {
       model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/llama8b_lutm_c4_ane.mlpackage.zip"
-      model_checksum: "cef79b8ac1ed2559c021b41985a3d045"
+      model_checksum: "736e4ad005f640e627e2225f78cf48f9"
     }
     model_file: {
       model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/llama8b_lutm_c5_ane.mlpackage.zip"
-      model_checksum: "13303c9b1372204125a86c5ed7f1e428"
+      model_checksum: "db49842b27ebba1ebec754b798a34bd8"
     }
     model_file: {
       model_path: "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/llama8b_lutm_c6_ane.mlpackage.zip"
-      model_checksum: "adef07ca567a642a4b2fd84477320bf9"
+      model_checksum: "7c5bf24c9f97ee2ef5ecd245a6c0622b"
     }
     model_file: {
       model_path: "https://mobile.mlcommons-storage.org/app-resources/datasets/v6_0/llama3_1b.spm.model"
