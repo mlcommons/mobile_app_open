@@ -153,6 +153,12 @@ class HistoryHelperUtils {
           return l10n.unknown;
         }
         return ios.socName;
+      case EnvPlatform.macos:
+        final macos = info.value.macos;
+        if (macos == null) {
+          return l10n.unknown;
+        }
+        return macos.cpuFullName;
       case EnvPlatform.windows:
         final windows = info.value.windows;
         if (windows == null) {

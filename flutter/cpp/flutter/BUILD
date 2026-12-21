@@ -73,6 +73,16 @@ cc_binary(
     ],
 )
 
+# macOS desktop: cc_binary(linkshared) gives a dylib that the Flutter app
+# dlopens from its Frameworks directory.
+cc_binary(
+    name = "libbackendbridge.dylib",
+    linkshared = 1,
+    deps = [
+        "//flutter/cpp/flutter:bridge",
+    ],
+)
+
 tflite_jni_binary(
     name = "libbackendbridge.so",
     linkscript = "//flutter/cpp/flutter:version_script.lds",

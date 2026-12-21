@@ -9,6 +9,7 @@ import 'package:process_run/shell.dart';
 import 'package:mlperfbench/backend/bridge/ffi_cpuinfo.dart';
 import 'package:mlperfbench/data/environment/env_android.dart';
 import 'package:mlperfbench/data/environment/env_ios.dart';
+import 'package:mlperfbench/data/environment/env_macos.dart';
 import 'package:mlperfbench/data/environment/env_windows.dart';
 import 'package:mlperfbench/data/environment/environment_info.dart';
 
@@ -44,6 +45,8 @@ class DeviceInfo {
       return EnvironmentInfo.makeIos(info: await _makeIosInfo());
     } else if (Platform.isWindows) {
       return EnvironmentInfo.makeWindows(info: await _makeWindowsInfo());
+    } else if (Platform.isMacOS) {
+      return EnvironmentInfo.makeMacos(info: _makeMacosInfo());
     } else {
       throw 'Could not define platform';
     }
@@ -112,6 +115,13 @@ class DeviceInfo {
 
   static Future<EnvWindows> _makeWindowsInfo() async {
     return EnvWindows(
+      osVersion: Platform.operatingSystemVersion,
+      cpuFullName: getSocName(),
+    );
+  }
+
+  static EnvMacos _makeMacosInfo() {
+    return EnvMacos(
       osVersion: Platform.operatingSystemVersion,
       cpuFullName: getSocName(),
     );

@@ -62,6 +62,8 @@ class BackendInfoHelper {
         return matchIos(libName);
       case EnvPlatform.windows:
         return matchWindows(libName);
+      case EnvPlatform.macos:
+        return matchMacos(libName);
     }
   }
 
@@ -87,8 +89,19 @@ class BackendInfoHelper {
     return backendMatch(libName: libName, manufacturer: '', model: '');
   }
 
+  pb.BackendSetting? matchMacos(String libName) {
+    return backendMatch(
+      libName: libName,
+      manufacturer: 'Apple',
+      model: DeviceInfo.instance.envInfo.value.macos?.cpuFullName ?? '',
+    );
+  }
+
   List<String> getBackendsList() {
-    if (Platform.isWindows || Platform.isAndroid || Platform.isIOS) {
+    if (Platform.isWindows ||
+        Platform.isAndroid ||
+        Platform.isIOS ||
+        Platform.isMacOS) {
       return _backendsList.where((element) => element != '').toList();
     } else {
       throw 'current platform is unsupported';

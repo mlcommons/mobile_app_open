@@ -125,3 +125,12 @@ tflite_jni_binary(
         ":coreml_c",
     ],
 )
+
+# macOS desktop: dlopened from the app's MacOS directory by libPathFromName.
+cc_binary(
+    name = "libcoremlbackend.dylib",
+    linkshared = 1,
+    deps = [
+        ":coreml_c",
+    ],
+)

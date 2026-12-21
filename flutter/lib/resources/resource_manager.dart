@@ -191,6 +191,8 @@ class ResourceManager {
       dir = await getApplicationDocumentsDirectory();
       dir = Directory(dir.path.replaceAll('\\', '/'));
       dir = Directory('${dir.path}/MLCommons/MLPerfBench');
+    } else if (Platform.isMacOS) {
+      dir = await getApplicationDocumentsDirectory();
     } else {
       throw 'unsupported platform';
     }

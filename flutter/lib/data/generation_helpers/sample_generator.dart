@@ -5,6 +5,7 @@ import 'package:mlperfbench/benchmark/run_mode.dart';
 import 'package:mlperfbench/data/build_info/build_info.dart';
 import 'package:mlperfbench/data/environment/env_android.dart';
 import 'package:mlperfbench/data/environment/env_ios.dart';
+import 'package:mlperfbench/data/environment/env_macos.dart';
 import 'package:mlperfbench/data/environment/env_windows.dart';
 import 'package:mlperfbench/data/environment/environment_info.dart';
 import 'package:mlperfbench/data/extended_result.dart';
@@ -95,6 +96,7 @@ class SampleGenerator {
         ],
       ),
       ios: EnvIos(osVersion: '', modelCode: '', modelName: '', socName: ''),
+      macos: EnvMacos(osVersion: '', cpuFullName: ''),
       windows: EnvWindows(osVersion: '', cpuFullName: ''),
     ),
   );

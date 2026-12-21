@@ -38,6 +38,11 @@ class ResultFilter {
         resultManufacturer = StringValue.apple;
         resultSoc = envInfo.value.ios?.socName;
         break;
+      case EnvPlatform.macos:
+        resultDeviceModel = envInfo.value.macos?.cpuFullName;
+        resultManufacturer = StringValue.apple;
+        resultSoc = envInfo.value.macos?.cpuFullName;
+        break;
       case EnvPlatform.windows:
         resultDeviceModel = envInfo.value.windows?.cpuFullName;
         resultManufacturer = StringValue.unknown;

@@ -126,3 +126,12 @@ cc_binary(
         ":tflite_c",
     ],
 )
+
+# macOS desktop: dlopened from the app's MacOS directory by libPathFromName.
+cc_binary(
+    name = "libtflitebackend.dylib",
+    linkshared = 1,
+    deps = [
+        ":tflite_c",
+    ],
+)
