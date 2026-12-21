@@ -155,16 +155,18 @@ def gptq_lut_quantize(w_in, h_in, nbits, group_size=16, damp_pct=0.01, dev="mps"
     centroids = weighted_kmeans_out_groups(w, col_imp, nbits=nbits, group_size=group_size, dev=dev).float()
     c_row = centroids.unsqueeze(1).expand(rows // group_size, group_size, centroids.shape[1]).reshape(rows, -1)
 
-    try:
-        h = torch.linalg.cholesky(h)
-        h = torch.cholesky_inverse(h)
-        h = torch.linalg.cholesky(h, upper=True)
-    except RuntimeError:
-        h[diag, diag] += 10.0 * damp
-        h = torch.linalg.cholesky(h)
-        h = torch.cholesky_inverse(h)
-        h = torch.linalg.cholesky(h, upper=True)
-    h_inv = h
+    for extra in (0.0, 10.0, 100.0):
+        h_damped = h.clone()
+        if extra > 0.0:
+            h_damped[diag, diag] += extra * damp
+        try:
+            chol = torch.linalg.cholesky(h_damped)
+            inv = torch.cholesky_inverse(chol)
+            h_inv = torch.linalg.cholesky(inv, upper=True)
+            break
+        except RuntimeError:
+            if extra == 100.0:
+                raise
 
     q_out = torch.zeros_like(w)
     bsize = 256
