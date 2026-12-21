@@ -239,6 +239,7 @@
 				33CC10EA2044A3C60003C045 /* Frameworks */,
 				33CC10EB2044A3C60003C045 /* Resources */,
 				33CC110E2044A8840003C045 /* Bundle Framework */,
+				A1B2C3D4E5F60718293A4B5C /* Copy Backend Dylibs */,
 				3399D490228B24CF009A79C7 /* ShellScript */,
 				363532AA2ECD842788B7CF46 /* [CP] Embed Pods Frameworks */,
 			);
@@ -421,6 +422,25 @@
 			shellPath = /bin/sh;
 			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
 			showEnvVarsInLog = 0;
+		};
+		A1B2C3D4E5F60718293A4B5C /* Copy Backend Dylibs */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Copy Backend Dylibs";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# The app dlopens the backend bridge and backends from Contents/MacOS\n# (libPathFromName in lib/backend/bridge/handle.dart). Run `make flutter/macos/libs`\n# to build and stage them into flutter/macos/libs/.\nset -e\nLIBS_DIR=\"$PROJECT_DIR/libs\"\nDEST_DIR=\"$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH\"\nif [ ! -f \"$LIBS_DIR/libbackendbridge.dylib\" ]; then\n  echo \"error: Missing $LIBS_DIR/libbackendbridge.dylib. Run 'make flutter/macos/libs' first.\" >&2\n  exit 1\nfi\nrm -f \"$DEST_DIR/libbackendbridge.dylib\" \"$DEST_DIR/libcoremlbackend.dylib\" \"$DEST_DIR/libtflitebackend.dylib\"\ncp -f \"$LIBS_DIR\"/*.dylib \"$DEST_DIR/\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

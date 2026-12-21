@@ -16,16 +16,17 @@
 # macOS desktop target.
 #
 # Unlike iOS there is no xcframework: the app dlopens the bridge and backends
-# from its Contents/MacOS directory (libPathFromName in backend/bridge/handle.dart),
-# so they are built as plain dylibs and copied in beside the executable after
-# `flutter build macos`.
+# from its Contents/MacOS directory (libPathFromName in backend/bridge/handle.dart).
+# `make flutter/macos/libs` builds them as plain dylibs and stages them into
+# flutter/macos/libs/, and Xcode's "Copy Backend Dylibs" phase copies them into
+# Contents/MacOS/ for Debug, Profile, and Release builds.
 
 backend_bridge_macos_target=//flutter/cpp/flutter:libbackendbridge.dylib
 backend_bridge_macos_file=${BAZEL_LINKS_PREFIX}bin/flutter/cpp/flutter/libbackendbridge.dylib
 
+flutter_macos_libs_dir=flutter/macos/libs
 flutter_macos_build_dir=flutter/build/macos/Build/Products
 flutter_macos_app_dir=${flutter_macos_build_dir}/Release/mlperfbench.app
-flutter_macos_dylib_dir=${flutter_macos_app_dir}/Contents/MacOS
 
 .PHONY: flutter/macos
 flutter/macos: flutter/macos/libs flutter/prepare flutter/macos/app
@@ -37,17 +38,19 @@ flutter/macos/libs:
 		${backend_bridge_macos_target} \
 		${backend_tflite_macos_target} \
 		${backend_coreml_macos_target}
+	rm -rf ${flutter_macos_libs_dir}
+	mkdir -p ${flutter_macos_libs_dir}
+	cp -f \
+		${backend_bridge_macos_file} \
+		${backend_tflite_macos_files} \
+		${backend_coreml_macos_files} \
+		${flutter_macos_libs_dir}/
+	chmod 755 ${flutter_macos_libs_dir}/*.dylib
 
 .PHONY: flutter/macos/app
 flutter/macos/app:
 	cd flutter && flutter --no-version-check build macos \
 		${flutter_official_build_arg}
-	mkdir -p ${flutter_macos_dylib_dir}
-	cp -f \
-		${backend_bridge_macos_file} \
-		${backend_tflite_macos_files} \
-		${backend_coreml_macos_files} \
-		${flutter_macos_dylib_dir}
 
 .PHONY: flutter/macos/run
 flutter/macos/run: flutter/macos

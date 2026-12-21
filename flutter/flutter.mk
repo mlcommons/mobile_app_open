@@ -49,7 +49,7 @@ flutter_build_number_arg=--build-number ${FLUTTER_BUILD_NUMBER}
 flutter/check/build-number:
 	@echo FLUTTER_APP_VERSION=${FLUTTER_APP_VERSION}
 	@echo FLUTTER_BUILD_NUMBER=${FLUTTER_BUILD_NUMBER}
-	@[ -n "$$FLUTTER_BUILD_NUMBER" ] \
+	@[ -n "${FLUTTER_BUILD_NUMBER}" ] \
 		|| (echo FLUTTER_BUILD_NUMBER env must be explicitly set; exit 1)
 
 FIREBASE_CRASHLYTICS_ENABLED?=false
@@ -58,6 +58,9 @@ flutter_firebase_crashlytics_arg="--dart-define=FIREBASE_CRASHLYTICS_ENABLED=${F
 FIREBASE_ENV_FILE?=flutter/lib/firebase/firebase_options.env
 -include ${FIREBASE_ENV_FILE}
 export
+# Flutter 3.47+ rejects FLUTTER_BUILD_NUMBER in the process environment;
+# keep it as a Make variable (passed via --build-number) without exporting it.
+unexport FLUTTER_BUILD_NUMBER
 .PHONY: flutter/firebase-config
 flutter/firebase-config:
 	bash flutter/tool/generate-firebase-config-files.sh
