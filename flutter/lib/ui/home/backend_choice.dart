@@ -61,26 +61,34 @@ class BackendChoice extends StatelessWidget {
     final labels = backendChoiceLabels(benchmark);
     return SizedBox(
       height: 24,
-      child: DropdownButton<String>(
-        isExpanded: false,
-        isDense: false,
-        padding: const EdgeInsets.only(left: 6),
-        icon: const Icon(Icons.expand_more_rounded),
-        borderRadius: BorderRadius.circular(WidgetSizes.borderRadius),
-        underline: const SizedBox(),
-        value: benchmark.selectedBackend.info.libName,
-        items: benchmark.backends
-            .map(
-              (b) => DropdownMenuItem<String>(
-                value: b.info.libName,
-                child: Text(labels[b.info.libName]!, style: style),
-              ),
-            )
-            .toList(),
-        onChanged: (value) {
-          if (value != null) onChanged(value);
-        },
-        style: style,
+      // Natural width when it fits, ellipsized when it does not.
+      child: IntrinsicWidth(
+        child: DropdownButton<String>(
+          isExpanded: true,
+          isDense: false,
+          padding: const EdgeInsets.only(left: 6),
+          icon: const Icon(Icons.expand_more_rounded),
+          borderRadius: BorderRadius.circular(WidgetSizes.borderRadius),
+          underline: const SizedBox(),
+          value: benchmark.selectedBackend.info.libName,
+          items: benchmark.backends
+              .map(
+                (b) => DropdownMenuItem<String>(
+                  value: b.info.libName,
+                  child: Text(
+                    labels[b.info.libName]!,
+                    style: style,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              )
+              .toList(),
+          onChanged: (value) {
+            if (value != null) onChanged(value);
+          },
+          style: style,
+        ),
       ),
     );
   }
