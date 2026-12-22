@@ -55,7 +55,7 @@ jobs:
           set -euo pipefail
           choco install -y --no-progress make --version 4.3
           choco install -y --no-progress protoc --version 23.2
-          python -m pip install --quiet numpy==1.26.4 absl-py==2.1.0
+          python -m pip install --quiet --only-binary :all: numpy==1.26.4 absl-py==2.1.0
       - name: Install perl into msys2
         # Bazel runs genrules through BAZEL_SH with a fixed PATH of
         # C:\msys64\usr\bin;C:\msys64\bin plus the Windows directories, so the
@@ -106,7 +106,7 @@ jobs:
             # sha256 from releases_windows.json in the same bucket
             echo "8f2d6224fc6872d2f7f180de86cde989fcea3776efe0edf48a9aac2cd9be2b1b  /c/flutter.zip" | sha256sum -c -
             mkdir -p /c/tools
-            (cd /c/tools && unzip -q /c/flutter.zip)
+            /c/Windows/System32/tar.exe -xf /c/flutter.zip -C /c/tools
             rm /c/flutter.zip
           fi
           git config --global --add safe.directory "*"
