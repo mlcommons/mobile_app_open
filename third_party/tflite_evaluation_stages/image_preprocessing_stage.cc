@@ -323,7 +323,7 @@ inline TfLiteStatus Normalize(ImageData* image_data,
   }
   return kTfLiteOk;
 }
-}
+}  // namespace
 
 TfLiteStatus ImagePreprocessingStage::Init() {
   if (!config_.has_specification() ||
@@ -555,5 +555,5 @@ EvaluationStageMetrics ImagePreprocessingStage::LatestMetrics() {
   return metrics;
 }
 
-}
-}
+}  // namespace evaluation
+}  // namespace tflite

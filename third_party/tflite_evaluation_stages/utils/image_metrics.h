@@ -92,8 +92,8 @@ class AveragePrecision {
   Options opts_;
 };
 
-}
-}
-}
+}  // namespace image
+}  // namespace evaluation
+}  // namespace tflite
 
 #endif

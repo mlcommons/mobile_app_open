@@ -22,13 +22,13 @@ limitations under the License.
 #include <vector>
 
 #include "absl/log/log.h"
-#include "xla/tsl/util/stats_calculator.h"
 #include "tensorflow/core/platform/logging.h"
 #include "tflite/c/c_api_types.h"
 #include "tflite/tools/evaluation/evaluation_stage.h"
 #include "tflite/tools/evaluation/proto/evaluation_config.pb.h"
 #include "tflite/tools/evaluation/proto/evaluation_stages.pb.h"
 #include "tflite/tools/evaluation/proto/preprocessing_steps.pb.h"
+#include "xla/tsl/util/stats_calculator.h"
 
 namespace tflite {
 namespace evaluation {
@@ -173,7 +173,7 @@ class ImagePreprocessingConfigBuilder {
   EvaluationStageConfig config_;
 };
 
-}
-}
+}  // namespace evaluation
+}  // namespace tflite
 
 #endif

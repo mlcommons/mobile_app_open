@@ -39,7 +39,7 @@ image::Detection ConvertProtoToDetection(
   return detection;
 }
 
-}
+}  // namespace
 
 TfLiteStatus ObjectDetectionAveragePrecisionStage::Init() {
   num_classes_ = config_.specification()
@@ -153,5 +153,5 @@ EvaluationStageMetrics ObjectDetectionAveragePrecisionStage::LatestMetrics() {
   return metrics;
 }
 
-}
-}
+}  // namespace evaluation
+}  // namespace tflite

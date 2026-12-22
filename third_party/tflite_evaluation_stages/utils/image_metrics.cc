@@ -166,6 +166,6 @@ float AveragePrecision::FromBoxes(const std::vector<Detection>& groundtruth,
   return FromPRCurve(pr, pr_out);
 }
 
-}
-}
-}
+}  // namespace image
+}  // namespace evaluation
+}  // namespace tflite

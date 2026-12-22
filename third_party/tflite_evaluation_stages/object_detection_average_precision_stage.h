@@ -54,7 +54,7 @@ class ObjectDetectionAveragePrecisionStage : public EvaluationStage {
   std::vector<std::vector<image::Detection>> predicted_object_vectors_;
 };
 
-}
-}
+}  // namespace evaluation
+}  // namespace tflite
 
 #endif
