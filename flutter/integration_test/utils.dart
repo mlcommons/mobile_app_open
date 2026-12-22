@@ -157,6 +157,11 @@ bool canRunBenchmark(WidgetTester tester, String benchmarkId) {
   if (primaryLib != BackendId.tflite && selectedLib == BackendId.tflite) {
     return false;
   }
+  // The 8B model (8 GB) is too big for a CI device session.
+  const llm8bIds = [BenchmarkId.llm8b, BenchmarkId.llm8bInstruct];
+  if (selectedLib == BackendId.litert && llm8bIds.contains(benchmarkId)) {
+    return false;
+  }
   // The LiteRT backend fills the LLM gap on every Android device, but a
   // vendor device job should run LLM only with the vendor's own support:
   // a LiteRT CPU result says nothing about the vendor stack. LiteRT's

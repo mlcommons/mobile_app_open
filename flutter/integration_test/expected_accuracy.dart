@@ -137,6 +137,8 @@ const benchmarkExpectedAccuracy = {
   BenchmarkId.naturalLanguageProcessing: _naturalLanguageProcessing,
   BenchmarkId.superResolution: _superResolution,
   BenchmarkId.stableDiffusion: _stableDiffusion,
+  BenchmarkId.llm3b: _llm,
+  BenchmarkId.llm3bInstruct: _llm,
   BenchmarkId.llm1b: _llm,
   BenchmarkId.llm1bInstruct: _llm,
   BenchmarkId.imageClassificationOfflineV2: _imageClassificationOfflineV2,

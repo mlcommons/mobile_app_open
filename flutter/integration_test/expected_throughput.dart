@@ -359,6 +359,9 @@ const Map<String, Map<String, Interval>> _imageClassificationOfflineV2 = {
   _kLitertBackend: {_kPixel10Pro: Interval(min: 10, max: 1200)},
 };
 
+// No reference values yet, so the value check is skipped.
+const Map<String, Map<String, Interval>> _llm3b = {_kLitertBackend: {}};
+
 // Token throughput (tok/s) of the LiteRT backend. The GPU delegate is the
 // default for llm-1b and llm-1b-instruct; the CPU path (4.9-8.1 tok/s
 // measured across Pixel 9/10 Pro runs) remains the automatic fallback when
@@ -378,6 +381,8 @@ const benchmarkExpectedThroughput = {
   BenchmarkId.naturalLanguageProcessing: _naturalLanguageProcessing,
   BenchmarkId.superResolution: _superResolution,
   BenchmarkId.stableDiffusion: _stableDiffusion,
+  BenchmarkId.llm3b: _llm3b,
+  BenchmarkId.llm3bInstruct: _llm3b,
   BenchmarkId.llm1b: _llm,
   BenchmarkId.llm1bInstruct: _llm,
   BenchmarkId.imageClassificationOfflineV2: _imageClassificationOfflineV2,

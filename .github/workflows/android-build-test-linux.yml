@@ -468,7 +468,7 @@ jobs:
           BROWSERSTACK_DEVICES: >-
             ["${{ matrix.device }}"]
         with:
-          timeout_minutes: 85
+          timeout_minutes: 120
           max_attempts: 2
           retry_wait_seconds: 300
           retry_on_exit_code: 9
