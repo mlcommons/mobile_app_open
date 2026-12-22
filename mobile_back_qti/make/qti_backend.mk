@@ -108,6 +108,7 @@ else ifeq ($(WITH_QTI),$(filter $(WITH_QTI),1 2))
 	  ${local_snpe_sdk_root}/lib/aarch64-android/libGenie.so \
 	  ${local_snpe_sdk_root}/lib/aarch64-android/libQnnGenAiTransformer.so \
 	  ${local_snpe_sdk_root}/lib/aarch64-android/libQnnGenAiTransformerModel.so \
+	  ${local_snpe_sdk_root}/lib/aarch64-android/libQnnHtpPrepare.so \
 	  ${local_snpe_sdk_root}/lib/aarch64-android/libQnnHtpV81CalculatorStub.so \
 	  ${local_snpe_sdk_root}/lib/aarch64-android/libQnnHtpV85CalculatorStub.so \
 	  ${local_snpe_sdk_root}/lib/aarch64-android/libQnnHtpNetRunExtensions.so

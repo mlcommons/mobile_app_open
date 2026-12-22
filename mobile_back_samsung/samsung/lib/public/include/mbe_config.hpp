@@ -32,5 +32,6 @@ limitations under the License.
 #include "mbe_config_2400.hpp"
 #include "mbe_config_2500.hpp"
 #include "mbe_config_2600.hpp"
+#include "mbe_config_2700.hpp"
 
 #endif
