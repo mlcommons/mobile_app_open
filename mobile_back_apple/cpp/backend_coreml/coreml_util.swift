@@ -237,7 +237,9 @@ private enum CompiledModelCache {
       fileURLs = enumerator.compactMap { $0 as? URL }
     }
 
-    var lines = [sourceURL.standardizedFileURL.path]
+    var lines = [
+      ProcessInfo.processInfo.operatingSystemVersionString, sourceURL.standardizedFileURL.path,
+    ]
     for fileURL in fileURLs {
       let values = try fileURL.resourceValues(forKeys: Set(keys))
       guard values.isRegularFile == true else { continue }
@@ -261,6 +263,9 @@ public class CoreMLExecutor: NSObject {
   private var inputNames: [String] = []
   private var outputNames: [String] = []
   private var outputProvider: MLBatchProvider?
+  private var singleOutputFeature: MLFeatureProvider?
+  private var preallocInputArrays: [String: MLMultiArray] = [:]
+  private var preallocSingleProvider: MLDictionaryFeatureProvider?
   private var accelerator: MLCommonsComputationUnit = MLCommonsComputationUnit(unitName: .all)
 
   @objc
@@ -298,6 +303,50 @@ public class CoreMLExecutor: NSObject {
     super.init()
 
     self.prepareFeatureVector()
+    self.preparePreallocInputs()
+  }
+
+  private static func isContiguous(_ array: MLMultiArray) -> Bool {
+    let shape = array.shape
+    let strides = array.strides
+    guard shape.count == strides.count else { return false }
+    var expected = 1
+    for i in stride(from: shape.count - 1, through: 0, by: -1) {
+      let dim = shape[i].intValue
+      if dim > 1 && strides[i].intValue != expected {
+        return false
+      }
+      expected *= dim
+    }
+    return true
+  }
+
+  private func preparePreallocInputs() {
+    guard let mlmodel = self.mlmodel else { return }
+    // Batched (offline) runs are faster with the per-query MLMultiArrayBatchProvider than with a
+    // pre-allocated MLArrayBatchProvider (about 1000 vs 830 QPS on A18 for MobileNetV4 batch 32).
+    if batchSize > 1 { return }
+
+    var arrays: [String: MLMultiArray] = [:]
+    var dict: [String: MLFeatureValue] = [:]
+    for name in inputNames {
+      guard let desc = mlmodel.modelDescription.inputDescriptionsByName[name],
+        let constraint = desc.multiArrayConstraint,
+        constraint.dataType != .int32,
+        let arr = try? MLMultiArray(shape: constraint.shape, dataType: constraint.dataType),
+        CoreMLExecutor.isContiguous(arr)
+      else {
+        return
+      }
+      arrays[name] = arr
+      dict[name] = MLFeatureValue(multiArray: arr)
+    }
+    guard let provider = try? MLDictionaryFeatureProvider(dictionary: dict) else {
+      return
+    }
+
+    self.preallocInputArrays = arrays
+    self.preallocSingleProvider = provider
   }
 
   @objc
@@ -383,31 +432,55 @@ public class CoreMLExecutor: NSObject {
   @objc
   public func setInputData(_ data: UnsafeMutableRawPointer, at i: Int, batchIndex: Int) -> Bool {
     let input = getInputAt(i)
+    if batchIndex == 0,
+      let name = input?.name,
+      let arr = preallocInputArrays[name]
+    {
+      let elemBytes: Int
+      switch arr.dataType {
+      case .double: elemBytes = 8
+      case .float32, .int32: elemBytes = 4
+      default: elemBytes = 2
+      }
+      memcpy(arr.dataPointer, data, arr.count * elemBytes)
+      return true
+    }
     inputFeatures[batchIndex][i] = MLFeature(data: data, description: input)
+    return true
+  }
+
+  private func extractOutputs(from featureProvider: MLFeatureProvider?, batchIndex: Int) -> Bool {
+    for (outputIndex, name) in outputNames.enumerated() {
+      guard let outputValue = featureProvider?.featureValue(for: name) else {
+        NSLog("Feature \(name) not found")
+        return false
+      }
+      guard let outputArray = outputValue.multiArrayValue else {
+        return false
+      }
+      outputFeatures[batchIndex][outputIndex] = MLFeature(
+        data: outputArray.dataPointer, description: nil)
+    }
     return true
   }
 
   @objc
   public func issueQueries() -> Bool {
-    autoreleasepool {
+    return autoreleasepool {
       do {
+        if batchSize == 1, let singleProvider = preallocSingleProvider {
+          let outFeature = try mlmodel?.prediction(from: singleProvider)
+          singleOutputFeature = outFeature
+          return extractOutputs(from: outFeature, batchIndex: 0)
+        }
+
         let batchProvider = MLMultiArrayBatchProvider(inputs: inputFeatures)
         outputProvider = try mlmodel?.predictions(fromBatch: batchProvider)
 
-        for batchIndex in 0..<batchSize {
-          let outputFeature = outputProvider?.features(at: Int(batchIndex))
-
-          for (outputIndex, name) in outputNames.enumerated() {
-            guard let outputValue = outputFeature?.featureValue(for: name) else {
-              NSLog("Feature \(name) not found")
-              return false
-            }
-            guard let outputArray = outputValue.multiArrayValue else {
-              return false
-            }
-
-            let data = outputArray.dataPointer
-            outputFeatures[Int(batchIndex)][outputIndex] = MLFeature(data: data, description: nil)
+        for batchIndex in 0..<Int(batchSize) {
+          let outputFeature = outputProvider?.features(at: batchIndex)
+          if !extractOutputs(from: outputFeature, batchIndex: batchIndex) {
+            return false
           }
         }
         return true
