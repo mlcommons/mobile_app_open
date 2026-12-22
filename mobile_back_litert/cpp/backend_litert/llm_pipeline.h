@@ -105,8 +105,9 @@ struct LLMBackendData {
   size_t logits_idx = 0;
   size_t prefill_mask_idx = 0;
   size_t decode_mask_idx = 0;
-  bool has_mask_input = false;  // model exported with a mask input
-  bool mask_is_bool = false;    // mask element type: bool vs float32
+  bool has_mask_input = false;    // model exported with a mask input
+  bool mask_is_bool = false;      // mask element type: bool vs float32
+  bool share_kv_buffers = false;  // prefill reuses the decode KV buffers
 
   int num_kv_layers = 0;
   int kv_cache_max_size = 0;
@@ -222,6 +223,10 @@ class LLMPipeline : public Pipeline {
   size_t GetSuitablePrefillSignature(
       const std::vector<std::pair<size_t, size_t>>& prefill_sigs,
       size_t num_input_tokens, size_t max_useful_seq_size) const;
+  // Point the prefill KV buffers at the decode ones: read from the decode
+  // outputs, write to the decode inputs. Decoding swaps those two, so this has
+  // to run before every prefill.
+  bool ShareKVBuffers(LLMBackendData& data);
   // Move each layer's KV from the prefill outputs into the decode inputs.
   void TransferKV(
       int num_layers,

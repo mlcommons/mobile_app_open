@@ -153,6 +153,8 @@ http_archive(
         "//:patches/custom_buffer_teardown.patch",
         "//:patches/litert_ml_drift_oss_build.patch",
         "//:patches/litert_eigen_ios.patch",
+        # Upstream since 2.4.2: 64-bit cache size, free the packing buffer
+        "//:patches/litert_weight_cache.patch",
     ],
     sha256 = "df96798c30ada6f27b357b19601b345db5c3c5c331e73d8520c0ccafb2e94def",
     strip_prefix = "LiteRT-2.3.2",

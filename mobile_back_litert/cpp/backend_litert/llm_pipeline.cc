@@ -15,6 +15,8 @@ limitations under the License.
 
 #include "llm_pipeline.h"
 
+#include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -33,6 +35,7 @@ limitations under the License.
 #include "litert/cc/litert_expected.h"
 #include "litert/cc/litert_options.h"
 #include "litert/cc/litert_tensor_buffer.h"
+#include "litert/cc/options/litert_cpu_options.h"
 #include "litert/cc/options/litert_gpu_options.h"
 #include "litert_env.h"
 
@@ -213,6 +216,8 @@ mlperf_status_t LLMPipeline::backend_issue_first_token_query(
     tokens_data[i] = backend_data->prompt_tokens[i];
   for (int i = 0; i < max_seq_size; ++i) pos_data[i] = i;
 
+  if (backend_data->share_kv_buffers)
+    MINIMAL_CHECK(ShareKVBuffers(*backend_data));
   if (backend_data->external_embedder) {
     MINIMAL_CHECK(RunEmbedders(*backend_data, tokens_data, /*prefill=*/true));
   } else {
@@ -473,6 +478,27 @@ void* LLMPipeline::backend_get_buffer(size_t n) { return ::operator new(n); }
 
 void LLMPipeline::backend_release_buffer(void* p) { ::operator delete(p); }
 
+// Opens an unlinked file next to the model for XNNPACK's packed weights, so
+// prefill and decode share one copy that the OS can page out. Returns -1 when
+// that is not possible; the weights then stay in memory.
+static int OpenWeightCacheFile(const std::string& model_path) {
+  const std::string dir = model_path.substr(0, model_path.rfind('/'));
+  struct stat model_stat;
+  struct statvfs dir_stat;
+  if (stat(model_path.c_str(), &model_stat) != 0 ||
+      statvfs(dir.c_str(), &dir_stat) != 0)
+    return -1;
+  const uint64_t free_bytes =
+      static_cast<uint64_t>(dir_stat.f_bavail) * dir_stat.f_frsize;
+  // The packed weights are about as big as the model.
+  if (free_bytes / 5 * 4 < static_cast<uint64_t>(model_stat.st_size)) return -1;
+
+  std::string path = dir + "/xnnpack_cache_XXXXXX";
+  const int fd = mkstemp(path.data());
+  if (fd >= 0) unlink(path.c_str());
+  return fd;
+}
+
 bool LLMPipeline::BuildCompiledModel(LLMBackendData& data,
                                      const char* model_path, bool use_gpu) {
   auto env = CreateLiteRtEnvironment();
@@ -492,6 +518,16 @@ bool LLMPipeline::BuildCompiledModel(LLMBackendData& data,
                                      litert::HwAccelerators::kCpu);
   } else {
     options->SetHardwareAccelerators(litert::HwAccelerators::kCpu);
+    const int cache_fd = OpenWeightCacheFile(model_path);
+    auto cpu_options = options->GetCpuOptions();
+    if (cache_fd < 0) {
+      LOG(WARNING) << "No weight cache file; packed weights stay in memory";
+    } else if (!cpu_options ||
+               !cpu_options->SetXNNPackWeightCacheFileDescriptor(cache_fd)) {
+      LOG(WARNING) << "Couldn't set the weight cache file";
+      close(cache_fd);
+    }
+    data.share_kv_buffers = true;
   }
 
   // GPU compile options mirroring LiteRT-LM's CreateCompilationOptions
@@ -1082,6 +1118,24 @@ size_t LLMPipeline::GetSuitablePrefillSignature(
   }
   // The cap is below every bucket; the smallest one is the best we can do.
   return found ? best : prefill_sigs.front().first;
+}
+
+bool LLMPipeline::ShareKVBuffers(LLMBackendData& data) {
+  for (const auto& [name, idx] : data.prefill_input_map) {
+    if (name.rfind("kv_cache_", 0) != 0) continue;
+    auto in =
+        data.decode_output_bufs[data.decode_output_map.at(name)].Duplicate();
+    auto out =
+        data.decode_input_bufs[data.decode_input_map.at(name)].Duplicate();
+    if (!in || !out) {
+      LOG(ERROR) << "Couldn't share KV buffer " << name;
+      return false;
+    }
+    data.prefill_input_bufs[idx] = std::move(*in);
+    data.prefill_output_bufs[data.prefill_output_map.at(name)] =
+        std::move(*out);
+  }
+  return true;
 }
 
 void LLMPipeline::TransferKV(
