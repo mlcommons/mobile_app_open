@@ -928,8 +928,9 @@ bool LLMPipeline::BuildDecodeBuffers(LLMBackendData& data) {
       LOG(ERROR) << "RankedTensorType failed";
       return false;
     }
-    // [1, n_kv_heads, kv_len, head_dim]
-    data.kv_cache_max_size = (*kv_type).Layout().Dimensions()[2];
+    // kv_len is dim 1 or 2 depending on the export.
+    data.kv_cache_max_size = std::max((*kv_type).Layout().Dimensions()[1],
+                                      (*kv_type).Layout().Dimensions()[2]);
 
     data.kv_k_float_counts.resize(data.num_kv_layers);
     data.kv_v_float_counts.resize(data.num_kv_layers);
