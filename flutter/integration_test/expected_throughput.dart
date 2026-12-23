@@ -88,13 +88,16 @@ const Map<String, Map<String, Interval>> _imageClassificationV2 = {
     _kS24: Interval(min: 550, max: 1000),
     _kS26: Interval(min: 1100, max: 2600),
   },
-  // LiteRT vision runs exist only on the Pixel 10 Pro job, where the
-  // integration test pins every benchmark to the LiteRT backend (see
-  // deviceBackendOverride in utils.dart). The intervals stay wide until
+  // On Android, LiteRT vision runs exist only on the Pixel 10 Pro job, where
+  // the integration test pins every benchmark to the LiteRT backend (see
+  // deviceBackendOverride in utils.dart). Its intervals stay wide until
   // the first runs produce real numbers: they must cover both the
   // GPU-accelerated path and a CPU fallback.
   // Measured 14.8 QPS on the GPU delegate (fp32 MobileNetV4-Conv-Large).
-  _kLitertBackend: {_kPixel10Pro: Interval(min: 10, max: 1000)},
+  _kLitertBackend: {
+    _kPixel10Pro: Interval(min: 10, max: 1000),
+    _kIphone18Pro: Interval(min: 52, max: 210),
+  },
 };
 
 const Map<String, Map<String, Interval>> _objectDetection = {
@@ -138,7 +141,10 @@ const Map<String, Map<String, Interval>> _objectDetection = {
     _kS26: Interval(min: 2800, max: 6700),
   },
   // Measured 22.9 QPS on the GPU delegate (fp32 MobileDet).
-  _kLitertBackend: {_kPixel10Pro: Interval(min: 15, max: 1000)},
+  _kLitertBackend: {
+    _kPixel10Pro: Interval(min: 15, max: 1000),
+    _kIphone18Pro: Interval(min: 130, max: 520),
+  },
 };
 
 const Map<String, Map<String, Interval>> _imageSegmentationV2 = {
@@ -181,7 +187,10 @@ const Map<String, Map<String, Interval>> _imageSegmentationV2 = {
     _kS24: Interval(min: 750, max: 1500),
     _kS26: Interval(min: 1800, max: 4500),
   },
-  _kLitertBackend: {_kPixel10Pro: Interval(min: 10, max: 800)},
+  _kLitertBackend: {
+    _kPixel10Pro: Interval(min: 10, max: 800),
+    _kIphone18Pro: Interval(min: 65, max: 260),
+  },
 };
 
 const Map<String, Map<String, Interval>> _naturalLanguageProcessing = {
@@ -224,7 +233,10 @@ const Map<String, Map<String, Interval>> _naturalLanguageProcessing = {
     _kS24: Interval(min: 190, max: 350),
     _kS26: Interval(min: 720, max: 1700),
   },
-  _kLitertBackend: {_kPixel10Pro: Interval(min: 1, max: 300)},
+  _kLitertBackend: {
+    _kPixel10Pro: Interval(min: 1, max: 300),
+    _kIphone18Pro: Interval(min: 22, max: 90),
+  },
 };
 
 const Map<String, Map<String, Interval>> _superResolution = {
@@ -267,7 +279,10 @@ const Map<String, Map<String, Interval>> _superResolution = {
     _kS24: Interval(min: 90, max: 180),
     _kS26: Interval(min: 260, max: 610),
   },
-  _kLitertBackend: {_kPixel10Pro: Interval(min: 1, max: 300)},
+  _kLitertBackend: {
+    _kPixel10Pro: Interval(min: 1, max: 300),
+    _kIphone18Pro: Interval(min: 7.8, max: 32),
+  },
 };
 
 // TODO (anhappdev): update expected throughput for stable diffusion
@@ -311,7 +326,10 @@ const Map<String, Map<String, Interval>> _stableDiffusion = {
     _kS24: Interval(min: 0, max: 100),
     _kS26: Interval(min: 0, max: 100),
   },
-  _kLitertBackend: {_kPixel10Pro: Interval(min: 0, max: 100)},
+  _kLitertBackend: {
+    _kPixel10Pro: Interval(min: 0, max: 100),
+    _kIphone18Pro: Interval(min: 0.01, max: 0.05),
+  },
 };
 
 const Map<String, Map<String, Interval>> _imageClassificationOfflineV2 = {
@@ -356,11 +374,19 @@ const Map<String, Map<String, Interval>> _imageClassificationOfflineV2 = {
   },
   // Single-stream GPU measured 14.8 QPS; the batched offline rate is not
   // measured yet, so keep the floor below the single-stream rate.
-  _kLitertBackend: {_kPixel10Pro: Interval(min: 10, max: 1200)},
+  _kLitertBackend: {
+    _kPixel10Pro: Interval(min: 10, max: 1200),
+    _kIphone18Pro: Interval(min: 66, max: 270),
+  },
 };
 
-// No reference values yet, so the value check is skipped.
-const Map<String, Map<String, Interval>> _llm3b = {_kLitertBackend: {}};
+// Token throughput (tok/s) of the LiteRT backend on the CPU.
+const Map<String, Map<String, Interval>> _llm3b = {
+  _kLitertBackend: {
+    _kPixel10Pro: Interval(min: 1.1, max: 5),
+    _kPixel11Pro: Interval(min: 1.1, max: 6),
+  },
+};
 
 // Token throughput (tok/s) of the LiteRT backend. The GPU delegate is the
 // default for llm-1b and llm-1b-instruct; the CPU path (4.9-8.1 tok/s
@@ -371,6 +397,7 @@ const Map<String, Map<String, Interval>> _llm = {
   _kLitertBackend: {
     _kPixel9Pro: Interval(min: 2, max: 50),
     _kPixel10Pro: Interval(min: 2, max: 50),
+    _kIphone18Pro: Interval(min: 25, max: 115),
   },
 };
 
