@@ -330,7 +330,7 @@ jobs:
           - backend: "apple"
             device: "iPhone 18 Pro-27" # iPhone19,2, A20 Pro
           - backend: "litert"
-            device: "iPhone 16 Pro-18"
+            device: "iPhone 18 Pro-27" # iPhone19,2, A20 Pro
     env:
       TEST_PACKAGE_NAME: ios_tests-${{ matrix.backend }}-${{ needs.computed.outputs.build_number }}.zip
       BROWSERSTACK_LOGS_DIR: /tmp/browserstack-device-logs
