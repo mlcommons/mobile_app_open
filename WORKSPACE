@@ -188,6 +188,9 @@ tensorflow_source_repo(
         "//patches:tf_nnapi_no_mmap_sharing.patch",
         "//patches:tf_portable_no_onednn_env_vars.patch",
         "//patches:tf_no_cc_compatibility_proxy.patch",
+        # TensorFlow 2.18 kept this MUL off the GPU. Without that check the
+        # Metal delegate rejects MobileBERT, which then runs on the CPU.
+        "//patches:tf_metal_mul_broadcast.patch",
     ] + PATCH_FILE,
     # The commit LiteRT 2.2.0 pins. LiteRT's GPU delegate needs
     # @com_google_absl//absl/status:status_macros, which only exists in the
