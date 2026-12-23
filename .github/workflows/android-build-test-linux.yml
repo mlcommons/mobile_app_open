@@ -240,11 +240,22 @@ jobs:
           make flutter/android/release flutter/android/apk flutter/android/test-apk
           gsutil mv output/android-apks/test-main.apk $GCLOUD_BUCKET_PATH/test-main-samsung.apk
           gsutil mv output/android-apks/test-helper.apk $GCLOUD_BUCKET_PATH/test-helper-samsung.apk
+      - name: Build and upload test APK for LiteRT
+        env:
+          OFFICIAL_BUILD: false
+          PERF_TEST: true
+          WITH_TFLITE: 0
+          WITH_LITERT: 1
+        run: |
+          make flutter/android/release flutter/android/apk flutter/android/test-apk
+          gsutil mv output/android-apks/test-main.apk $GCLOUD_BUCKET_PATH/test-main-litert.apk
+          gsutil mv output/android-apks/test-helper.apk $GCLOUD_BUCKET_PATH/test-helper-litert.apk
       - name: Build and upload test APK for all backends
         env:
           OFFICIAL_BUILD: false
           PERF_TEST: true
           WITH_TFLITE: 1
+          WITH_LITERT: 1
           WITH_PIXEL: 1
           WITH_MEDIATEK: 1
           WITH_QTI: 1
@@ -259,6 +270,7 @@ jobs:
           OFFICIAL_BUILD: true
           FIREBASE_CRASHLYTICS_ENABLED: true
           WITH_TFLITE: 1
+          WITH_LITERT: 1
           WITH_PIXEL: 1
           WITH_MEDIATEK: 1
           WITH_QTI: 1
@@ -283,7 +295,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: android-apk-pixel-${{ needs.computed.outputs.build_number }}
-          path: output/android-apks/*-g-${{ needs.computed.outputs.build_number }}.apk
+          path: output/android-apks/*-p-${{ needs.computed.outputs.build_number }}.apk
           retention-days: 28
           if-no-files-found: error
       - name: Archive APK with QTI backend
@@ -307,23 +319,31 @@ jobs:
           path: output/android-apks/*-s-${{ needs.computed.outputs.build_number }}.apk
           retention-days: 28
           if-no-files-found: error
+      - name: Archive APK with LiteRT backend
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: android-apk-litert-${{ needs.computed.outputs.build_number }}
+          path: output/android-apks/*-l-${{ needs.computed.outputs.build_number }}.apk
+          retention-days: 28
+          if-no-files-found: error
       - name: Archive APK with unified backend
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: android-apk-unified-${{ needs.computed.outputs.build_number }}
-          path: output/android-apks/*-qsmgt-${{ needs.computed.outputs.build_number }}.apk
+          path: output/android-apks/*-qsmplt-${{ needs.computed.outputs.build_number }}.apk
           retention-days: 28
           if-no-files-found: error
       - name: Archive AAB with unified backend
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: android-aab-unified-${{ needs.computed.outputs.build_number }}
-          path: output/android-apks/*-qsmgt-${{ needs.computed.outputs.build_number }}.aab
+          path: output/android-apks/*-qsmplt-${{ needs.computed.outputs.build_number }}.aab
           retention-days: 28
           if-no-files-found: error
       - name: Build Android CLI binaries
         env:
           WITH_TFLITE: 1
+          WITH_LITERT: 1
           WITH_PIXEL: 1
           WITH_MEDIATEK: 1
           WITH_QTI: 1
@@ -384,6 +404,12 @@ jobs:
             device: "Samsung Galaxy M32-11.0" # SM-M326B, Dimensity 720; no vendor backend matches it
           - backend: "pixel"
             device: "Google Pixel 11 Pro-17.0" # Tensor G6
+          # The integration test overrides the backend selection on this
+          # device so every benchmark LiteRT supports runs on it, stable
+          # diffusion included; see deviceBackendOverride in
+          # flutter/integration_test.
+          - backend: "litert"
+            device: "Google Pixel 10 Pro-16.0"
           - backend: "qti"
             device: "Samsung Galaxy S26 Ultra-16.0" # SM-S948B or SM-S948U1, Snapdragon 8 Elite Gen 5
           # Not the Galaxy S26: BrowserStack often hands out its Snapdragon
@@ -442,7 +468,7 @@ jobs:
           BROWSERSTACK_DEVICES: >-
             ["${{ matrix.device }}"]
         with:
-          timeout_minutes: 70
+          timeout_minutes: 120
           max_attempts: 2
           retry_wait_seconds: 300
           retry_on_exit_code: 9
@@ -598,6 +624,8 @@ jobs:
             device: "Samsung Galaxy M32-11.0" # SM-M326B, Dimensity 720; no vendor backend matches it
           - backend: "pixel"
             device: "Google Pixel 11 Pro-17.0" # Tensor G6
+          - backend: "litert"
+            device: "Google Pixel 10 Pro-16.0"
           - backend: "mtk"
             device: "Samsung Galaxy Tab S12 Plus-17.0" # SM-X846B, Dimensity 9500 (MT6993)
           - backend: "qti"

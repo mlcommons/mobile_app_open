@@ -1,0 +1,65 @@
+diff --git a/ml_drift_delegate/delegate/composite/BUILD b/ml_drift_delegate/delegate/composite/BUILD
+--- a/ml_drift_delegate/delegate/composite/BUILD
++++ b/ml_drift_delegate/delegate/composite/BUILD
+@@ -149,7 +149,7 @@
+         "@ml_drift//ml_drift/common/kernels:conv_wave_matrix",
+         "@ml_drift//ml_drift/common/kernels:conv_wave_memory",
+         "@ml_drift//ml_drift/common/kernels:fully_connected",
+-        "@ml_drift//ml_drift/common/kernels/google/custom:experts_remap",
++        "@ml_drift//ml_drift/common/kernels/special:experts_remap",
+         "@ml_drift//ml_drift/common/task:gpu_operation",
+         "@ml_drift//ml_drift/common/task:tensor_desc",
+     ],
+diff --git a/ml_drift_delegate/delegate/composite/experts_remap_builder.cc b/ml_drift_delegate/delegate/composite/experts_remap_builder.cc
+--- a/ml_drift_delegate/delegate/composite/experts_remap_builder.cc
++++ b/ml_drift_delegate/delegate/composite/experts_remap_builder.cc
+@@ -30,7 +30,7 @@
+ #include "ml_drift/common/kernels/conv_wave_matrix.h"  // from @ml_drift
+ #include "ml_drift/common/kernels/conv_wave_memory.h"  // from @ml_drift
+ #include "ml_drift/common/kernels/fully_connected.h"  // from @ml_drift
+-#include "ml_drift/common/kernels/google/custom/experts_remap.h"  // from @ml_drift
++#include "ml_drift/common/kernels/special/experts_remap.h"  // from @ml_drift
+ #include "ml_drift/common/operations.h"  // from @ml_drift
+ #include "ml_drift/common/precision.h"  // from @ml_drift
+ #include "ml_drift/common/shape.h"  // from @ml_drift
+diff --git a/ml_drift_delegate/delegate/serialization_weight_cache/BUILD b/ml_drift_delegate/delegate/serialization_weight_cache/BUILD
+--- a/ml_drift_delegate/delegate/serialization_weight_cache/BUILD
++++ b/ml_drift_delegate/delegate/serialization_weight_cache/BUILD
+@@ -15,7 +15,7 @@
+ load("@flatbuffers//:build_defs.bzl", "flatbuffer_cc_library")
+ load("@rules_cc//cc:cc_library.bzl", "cc_library")
+ load("@rules_cc//cc:cc_test.bzl", "cc_test")
+-load("@rules_python//python:py_binary.bzl", "py_binary")
++load("@xla//third_party/rules_python/python:py_binary.bzl", "py_binary")
+
+ # copybara:uncomment package(default_applicable_licenses = ["//third_party/odml:license"])
+
+diff --git a/ml_drift_delegate/tflite/support/support.cc b/ml_drift_delegate/tflite/support/support.cc
+--- a/ml_drift_delegate/tflite/support/support.cc
++++ b/ml_drift_delegate/tflite/support/support.cc
+@@ -449,12 +449,12 @@
+   for (int i = 0; i < node->inputs->size; ++i) {
+     const int tensor_id = node->inputs->data[i];
+     if (tensor_id == kTfLiteOptionalTensor) continue;
+-    if (quant_types.contains(context->tensors[tensor_id].type)) return true;
++    if (quant_types.count(context->tensors[tensor_id].type)) return true;
+   }
+   for (int i = 0; i < node->outputs->size; ++i) {
+     const int tensor_id = node->outputs->data[i];
+     if (tensor_id == kTfLiteOptionalTensor) continue;
+-    if (quant_types.contains(context->tensors[tensor_id].type)) return true;
++    if (quant_types.count(context->tensors[tensor_id].type)) return true;
+   }
+   if (registration->builtin_code == kTfLiteBuiltinQuantize) return true;
+   if (registration->builtin_code == kTfLiteBuiltinDequantize) return true;
+diff --git a/tflite/core/BUILD b/tflite/core/BUILD
+--- a/tflite/core/BUILD
++++ b/tflite/core/BUILD
+@@ -195,6 +195,7 @@
+     ],
+     compatible_with = get_compatible_with_portable(),
+     visibility = [
++        "//ml_drift_delegate:__subpackages__",
+         "//tflite:__subpackages__",
+         "@org_tensorflow//third_party/deepmind/lyria_live/internal/odml:__subpackages__",
+         "@org_tensorflow//third_party/odml/litert:__subpackages__",

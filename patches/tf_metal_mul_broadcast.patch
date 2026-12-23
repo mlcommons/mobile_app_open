@@ -1,0 +1,24 @@
+--- a/tensorflow/lite/tools/versioning/gpu_compatibility.cc
++++ b/tensorflow/lite/tools/versioning/gpu_compatibility.cc
+@@ -927,6 +927,21 @@
+           return broadcastable;
+         }
+       }
++#ifdef __APPLE__
++      if (input0.dims.size() == input1.dims.size()) {
++        bool first_has_smaller_dim = false;
++        bool second_has_smaller_dim = false;
++        for (size_t i = 0; i < input0.dims.size(); ++i) {
++          first_has_smaller_dim |= input0.dims[i] < input1.dims[i];
++          second_has_smaller_dim |= input1.dims[i] < input0.dims[i];
++        }
++        if (first_has_smaller_dim && second_has_smaller_dim) {
++          return absl::UnimplementedError(
++              "MUL requires one tensor that not less than second in all "
++              "dimensions.");
++        }
++      }
++#endif
+       const TfLiteMulParams* tf_options;
+       RETURN_IF_ERROR(RetrieveBuiltinData(op_sig, &tf_options));
+       return IsActivationSupported(tf_options->activation);

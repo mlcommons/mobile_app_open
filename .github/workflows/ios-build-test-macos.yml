@@ -78,10 +78,17 @@ jobs:
             runner: macos-26
             with_apple: 0
             with_tflite: 1
+            with_litert: 0
           - label: "apple"
             runner: macos-26
             with_apple: 1
             with_tflite: 0
+            with_litert: 0
+          - label: "litert"
+            runner: macos-26
+            with_apple: 0
+            with_tflite: 0
+            with_litert: 1
           # Xcode Cloud archives with Xcode 27 and runs only on master, so an
           # Xcode 27 break stayed invisible until after merge -- that is how
           # swiftc refusing coreml_util without -swift-version reached master.
@@ -92,6 +99,7 @@ jobs:
             runner: xcode-27
             with_apple: 1
             with_tflite: 0
+            with_litert: 0
             experimental: true
     env:
       PERF_TEST: true
@@ -104,6 +112,7 @@ jobs:
       FLUTTER_IOS_TEST_PACKAGE: ios_tests-${{ matrix.label }}-${{ needs.computed.outputs.build_number }}.zip
       WITH_APPLE: ${{ matrix.with_apple }}
       WITH_TFLITE: ${{ matrix.with_tflite }}
+      WITH_LITERT: ${{ matrix.with_litert }}
       WITH_PIXEL: 0
       WITH_MEDIATEK: 0
       WITH_QTI: 0
@@ -320,6 +329,8 @@ jobs:
             device: "iPhone 18 Pro-27" # iPhone19,2, A20 Pro
           - backend: "apple"
             device: "iPhone 18 Pro-27" # iPhone19,2, A20 Pro
+          - backend: "litert"
+            device: "iPhone 18 Pro-27" # iPhone19,2, A20 Pro
     env:
       TEST_PACKAGE_NAME: ios_tests-${{ matrix.backend }}-${{ needs.computed.outputs.build_number }}.zip
       BROWSERSTACK_LOGS_DIR: /tmp/browserstack-device-logs
@@ -348,8 +359,20 @@ jobs:
           BROWSERSTACK_DEVICES: >-
             ["${{ matrix.device }}"]
         with:
-          timeout_minutes: 60
-          max_attempts: 2
+          # This is the timeout that actually fires: the job-level one never
+          # gets a chance, because the step waits out retry_wait_seconds even
+          # when it will not retry (retry_on_exit_code only covers a trigger
+          # rejection). Keep it below the job cap minus retry_wait_seconds.
+          # BrowserStack reports a build as "running" while it is still queued
+          # for a device, so this budget covers queue time as well as the run.
+          timeout_minutes: 80
+          # Exit 9 is a BrowserStack trigger failure, which is what
+          # BROWSERSTACK_ALL_PARALLELS_IN_USE produces when the account's
+          # session budget is busy - retrying it just waits for a free slot.
+          # Every other failure still fails fast. A rejection returns
+          # immediately, but each retry still costs retry_wait_seconds, so a
+          # long queue can burn into the job cap above.
+          max_attempts: 8
           retry_wait_seconds: 300
           retry_on_exit_code: 9
           command: |

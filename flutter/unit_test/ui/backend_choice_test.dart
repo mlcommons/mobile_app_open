@@ -72,6 +72,37 @@ void main() {
     expect(selected, 'libtflitebackend');
   });
 
+  for (final width in [160.0, 600.0]) {
+    testWidgets('long labels fit in $width px', (tester) async {
+      final benchmark = _makeBenchmark([
+        ('libtflitepixelbackend', 'TFLite'),
+        ('liblitertbackend', 'LiteRT'),
+        ('libtflitebackend', 'TFLite'),
+      ]);
+      await _pump(
+        tester,
+        Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: width,
+            child: Row(
+              children: [
+                Flexible(
+                  child: BackendChoice(benchmark: benchmark, onChanged: (_) {}),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      expect(
+        tester.getSize(find.byType(DropdownButton<String>)).width,
+        width < 600 ? width : lessThan(width),
+      );
+    });
+  }
+
   test('colliding framework labels are disambiguated by lib name', () {
     final benchmark = _makeBenchmark([
       ('libqtibackend', 'TFLite'),
