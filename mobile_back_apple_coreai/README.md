@@ -27,6 +27,7 @@ On macOS 27.3, ANE does **not** suffer from the iOS 27.3 per-query memory leak t
 | **`super_resolution`** | **`264.65 QPS`** | **`3.63 ms`** | **`33.84 dB`** | **1.36×** |
 
 ### CoreML Reference Models Used
+
 * `image_classification_v2` / `image_classification_offline_v2`: `flutter/assets/models/MobilenetV4_Large_NCHW_w8a8.mlpackage` (`cpu&gpu&ane`)
 * `object_detection`: `/private/tmp/coreml_od_test/MobileDet_w8a8.mlpackage` (`cpu&gpu&ane`)
 * `image_segmentation_v2`: `/private/tmp/coreml_test/mosaic_tflite_asym.mlpackage` (`cpu&gpu&ane`)

@@ -179,10 +179,17 @@ public class CoreAIExecutor: NSObject {
     {
       firstDim = max(1, ndDesc.shape.first ?? 1)
     }
-    let resolvedModelBatch =
-      (firstDim > 1 && effectiveBatch >= firstDim && effectiveBatch % firstDim == 0)
-      ? firstDim
-      : 1
+    let resolvedModelBatch: Int
+    if firstDim > 1 {
+      guard effectiveBatch % firstDim == 0 else {
+        throw CoreAIError.message(
+          "Requested batch_size \(effectiveBatch) is not compatible with model static batch \(firstDim)"
+        )
+      }
+      resolvedModelBatch = firstDim
+    } else {
+      resolvedModelBatch = 1
+    }
     let resolvedChunks = effectiveBatch / resolvedModelBatch
 
     var allInputs = [[TensorBuffer]]()
@@ -196,7 +203,13 @@ public class CoreAIExecutor: NSObject {
         guard case .ndArray(let ndDesc) = desc.inputDescriptor(of: name) else {
           throw CoreAIError.message("Input '\(name)' is not an NDArray")
         }
-        chunkIn.append(try TensorBuffer(name: name, descriptor: ndDesc))
+        let buf = try TensorBuffer(name: name, descriptor: ndDesc)
+        guard buf.elementCount % resolvedModelBatch == 0 else {
+          throw CoreAIError.message(
+            "Input '\(name)' element count \(buf.elementCount) is not divisible by batch \(resolvedModelBatch)"
+          )
+        }
+        chunkIn.append(buf)
       }
       allInputs.append(chunkIn)
 
@@ -205,7 +218,13 @@ public class CoreAIExecutor: NSObject {
         guard case .ndArray(let ndDesc) = desc.outputDescriptor(of: name) else {
           throw CoreAIError.message("Output '\(name)' is not an NDArray")
         }
-        chunkOut.append(try TensorBuffer(name: name, descriptor: ndDesc))
+        let buf = try TensorBuffer(name: name, descriptor: ndDesc)
+        guard buf.elementCount % resolvedModelBatch == 0 else {
+          throw CoreAIError.message(
+            "Output '\(name)' element count \(buf.elementCount) is not divisible by batch \(resolvedModelBatch)"
+          )
+        }
+        chunkOut.append(buf)
       }
       allOutputs.append(chunkOut)
     }
@@ -221,8 +240,8 @@ public class CoreAIExecutor: NSObject {
     super.init()
   }
 
-  public func getAccelerator() -> UnsafePointer<CChar>? {
-    return (acceleratorLabel as NSString).utf8String
+  public func getAccelerator() -> String {
+    return acceleratorLabel
   }
 
   public func getInputCount() -> Int32 {
@@ -234,23 +253,30 @@ public class CoreAIExecutor: NSObject {
   }
 
   public func getInputTypeAt(_ i: Int) -> Int32 {
+    guard !inputBuffers.isEmpty, i >= 0, i < inputBuffers[0].count else { return -1 }
     return inputBuffers[0][i].mlperfTypeCode
   }
 
   public func getInputSizeAt(_ i: Int) -> Int {
+    guard !inputBuffers.isEmpty, i >= 0, i < inputBuffers[0].count else { return 0 }
     return inputBuffers[0][i].elementCount / modelBatch
   }
 
   public func getOutputTypeAt(_ i: Int) -> Int32 {
+    guard !outputBuffers.isEmpty, i >= 0, i < outputBuffers[0].count else { return -1 }
     return outputBuffers[0][i].mlperfTypeCode
   }
 
   public func getOutputSizeAt(_ i: Int) -> Int {
+    guard !outputBuffers.isEmpty, i >= 0, i < outputBuffers[0].count else { return 0 }
     return outputBuffers[0][i].elementCount / modelBatch
   }
 
   public func setInputData(_ data: UnsafeRawPointer?, at i: Int, batchIndex: Int) -> Bool {
-    guard let data, batchIndex >= 0, batchIndex < batchSize else { return false }
+    guard let data,
+      batchIndex >= 0, batchIndex < batchSize,
+      !inputBuffers.isEmpty, i >= 0, i < inputBuffers[0].count
+    else { return false }
     let chunk = batchIndex / modelBatch
     let slot = batchIndex % modelBatch
     let buf = inputBuffers[chunk][i]
@@ -271,7 +297,10 @@ public class CoreAIExecutor: NSObject {
     at i: Int,
     batchIndex: Int
   ) -> Bool {
-    guard let data, batchIndex >= 0, batchIndex < batchSize else { return false }
+    guard let data,
+      batchIndex >= 0, batchIndex < batchSize,
+      !outputBuffers.isEmpty, i >= 0, i < outputBuffers[0].count
+    else { return false }
     let chunk = batchIndex / modelBatch
     let slot = batchIndex % modelBatch
     let buf = outputBuffers[chunk][i]
@@ -347,6 +376,14 @@ public class CoreAIExecutor: NSObject {
       }
     }
     _ = try await fn.run(inputs: inputViews, outputViews: consume outputViews)
+    // Synchronize IOSurface-backed outputs for CPU reads while leaving them
+    // unlocked for subsequent fn.run calls.
+    for buf in outBufs {
+      if let surface = buf.surface {
+        surface.lock(options: .readOnly, seed: nil)
+        surface.unlock(options: .readOnly, seed: nil)
+      }
+    }
   }
 
   public func issueQueries() -> Bool {

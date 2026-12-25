@@ -75,6 +75,9 @@ cc_library(
     srcs = [
         "main.cc",
     ],
+    hdrs = [
+        "coreai_transpose.h",
+    ],
     copts = [
         "-x",
         "objective-c++",
@@ -97,5 +100,19 @@ tflite_jni_binary(
     linkscript = "//flutter/cpp/c:version_script.lds",
     deps = [
         ":coreai_c",
+    ],
+)
+
+cc_test(
+    name = "coreai_backend_test",
+    srcs = ["coreai_backend_test.cc"],
+    copts = [
+        "-x",
+        "objective-c++",
+        "-fobjc-arc",
+    ],
+    deps = [
+        ":coreai_c",
+        "@com_google_googletest//:gtest_main",
     ],
 )
