@@ -1,6 +1,10 @@
 # proto-file: flutter/cpp/proto/backend_setting.proto
 # proto-message: BackendSetting
 
+# Offer Core ML and TFLite alongside Core AI so tasks Core AI does not support
+# (e.g. llm, stable_diffusion) stay available and users can compare backends.
+fallback_policy: FALLBACK_COEXIST
+
 common_setting {
   id: "num_threads"
   name: "Number of threads"

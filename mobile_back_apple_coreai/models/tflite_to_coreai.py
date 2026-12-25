@@ -46,6 +46,10 @@ _BUILTIN_OP_NAMES = {
 _NHWC_TO_NCHW_AXIS = {0: 0, 1: 2, 2: 3, 3: 1}
 
 
+def _normalize_axis(axis: int, rank: int) -> int:
+    return axis + rank if axis < 0 else axis
+
+
 def _get_tensor_quant(tensor: tflite.Tensor) -> dict | None:
     q = tensor.Quantization()
     if q is None or q.ScaleLength() == 0:
@@ -577,6 +581,7 @@ def convert_tflite_to_coreai(
                         y = _emit_sym_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
                         env[out_ids[0]] = y
                         is_nchw[out_ids[0]] = True
+                        is_cf[out_ids[0]] = False
 
                     elif op_name == "AVERAGE_POOL_2D":
                         opts = tflite.Pool2DOptions()
@@ -600,6 +605,8 @@ def convert_tflite_to_coreai(
                         if symmetric_w8a8:
                             y = _emit_sym_qdq(y, out_q)
                         env[out_ids[0]] = y
+                        is_nchw[out_ids[0]] = True
+                        is_cf[out_ids[0]] = False
 
                     elif op_name == "ADD":
                         opts = tflite.AddOptions()
@@ -638,7 +645,7 @@ def convert_tflite_to_coreai(
                             y = _apply_activation(y, opts.FusedActivationFunction())
                             y = _emit_sym_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
                             env[out_ids[0]] = y
-                            is_nchw[out_ids[0]] = is_nchw.get(in_ids[0], False)
+                            is_nchw[out_ids[0]] = is_nchw.get(in_ids[0], False) or is_nchw.get(in_ids[1], False)
                             is_cf[out_ids[0]] = False
 
                     elif op_name == "RELU":
@@ -646,6 +653,7 @@ def convert_tflite_to_coreai(
                         if symmetric_w8a8:
                             y = _emit_sym_qdq(y, out_q)
                         env[out_ids[0]] = y
+                        is_nchw[out_ids[0]] = is_nchw.get(in_ids[0], False)
                         is_cf[out_ids[0]] = False
 
                     elif op_name == "MINIMUM":
@@ -653,19 +661,28 @@ def convert_tflite_to_coreai(
                         if symmetric_w8a8:
                             y = _emit_sym_qdq(y, out_q)
                         env[out_ids[0]] = y
+                        is_nchw[out_ids[0]] = is_nchw.get(in_ids[0], False) or is_nchw.get(in_ids[1], False)
                         is_cf[out_ids[0]] = False
 
                     elif op_name == "MEAN":
                         opts = tflite.ReducerOptions()
                         opts.Init(op.BuiltinOptions().Bytes, op.BuiltinOptions().Pos)
                         axes_arr = _get_buffer_array(model, sg.Tensors(in_ids[1]))
-                        nchw_axes = [_NHWC_TO_NCHW_AXIS[int(a)] for a in np.atleast_1d(axes_arr)]
+                        in_rank = len(shapes_nhwc[in_ids[0]])
+                        nchw_axes = [
+                            _NHWC_TO_NCHW_AXIS[_normalize_axis(int(a), in_rank)]
+                            for a in np.atleast_1d(axes_arr)
+                        ]
                         y = ca.reduce_mean(get_val(in_ids[0]), nchw_axes)
                         if not opts.KeepDims():
                             y = ca.reshape(y, list(_nhwc_to_nchw_shape(shapes_nhwc[out_ids[0]])))
                         if symmetric_w8a8:
                             y = _emit_sym_qdq(y, out_q)
                         env[out_ids[0]] = y
+                        is_nchw[out_ids[0]] = bool(
+                            opts.KeepDims() and len(shapes_nhwc[out_ids[0]]) == 4
+                        )
+                        is_cf[out_ids[0]] = False
 
                     elif op_name == "FULLY_CONNECTED":
                         opts = tflite.FullyConnectedOptions()
@@ -747,9 +764,10 @@ def convert_tflite_to_coreai(
                     elif op_name == "CONCATENATION":
                         opts = tflite.ConcatenationOptions()
                         opts.Init(op.BuiltinOptions().Bytes, op.BuiltinOptions().Pos)
-                        axis = opts.Axis()
-                        nchw_in = is_nchw.get(in_ids[0], False)
-                        if nchw_in and len(shapes_nhwc[out_ids[0]]) == 4:
+                        out_shape = shapes_nhwc[out_ids[0]]
+                        axis = _normalize_axis(opts.Axis(), len(out_shape))
+                        nchw_in = any(is_nchw.get(tid, False) for tid in in_ids)
+                        if nchw_in and len(out_shape) == 4:
                             axis = _NHWC_TO_NCHW_AXIS[axis]
                         y = ca.concat(axis, [to_std(tid) for tid in in_ids])
                         y = _apply_activation(y, opts.FusedActivationFunction())
@@ -763,9 +781,10 @@ def convert_tflite_to_coreai(
                         opts = tflite.SplitOptions()
                         opts.Init(op.BuiltinOptions().Bytes, op.BuiltinOptions().Pos)
                         axis_arr = _get_buffer_array(model, sg.Tensors(in_ids[0]))
-                        axis = int(np.atleast_1d(axis_arr)[0])
                         x_s = shapes_nhwc[in_ids[1]]
-                        if len(x_s) == 4:
+                        axis = _normalize_axis(int(np.atleast_1d(axis_arr)[0]), len(x_s))
+                        nchw_in = is_nchw.get(in_ids[1], False)
+                        if nchw_in and len(x_s) == 4:
                             nchw_s = _nhwc_to_nchw_shape(x_s)
                             axis = _NHWC_TO_NCHW_AXIS[axis]
                             dim_len = nchw_s[axis]
@@ -776,6 +795,8 @@ def convert_tflite_to_coreai(
                         parts = ca.split(get_val(in_ids[1]), sizes, axis)
                         for idx, out_id in enumerate(out_ids):
                             env[out_id] = parts[idx]
+                            is_nchw[out_id] = nchw_in
+                            is_cf[out_id] = False
 
                     elif op_name == "RESIZE_BILINEAR":
                         opts = tflite.ResizeBilinearOptions()
@@ -821,6 +842,8 @@ def convert_tflite_to_coreai(
                         if symmetric_w8a8:
                             y = _emit_sym_qdq(y, out_q)
                         env[out_ids[0]] = y
+                        is_nchw[out_ids[0]] = True
+                        is_cf[out_ids[0]] = False
 
                     elif op_name == "DEPTH_TO_SPACE":
                         opts = tflite.DepthToSpaceOptions()
@@ -852,21 +875,25 @@ def convert_tflite_to_coreai(
 
                     elif op_name == "ARG_MAX":
                         axis_arr = _get_buffer_array(model, sg.Tensors(in_ids[1]))
-                        axis = int(np.atleast_1d(axis_arr)[0])
+                        in_shape = shapes_nhwc[in_ids[0]]
+                        axis = _normalize_axis(int(np.atleast_1d(axis_arr)[0]), len(in_shape))
                         x_arg = get_val(in_ids[0])
-                        if len(shapes_nhwc[in_ids[0]]) == 4 and axis == 3:
+                        if len(in_shape) == 4 and axis == 3:
                             x_arg = ca.transpose(x_arg, np.array([0, 2, 3, 1], dtype=np.uint32))
                             y = ca.argmax(x_arg, 3)
                             y = ca.reshape(y, shapes_nhwc[out_ids[0]])
                         else:
-                            if len(shapes_nhwc[in_ids[0]]) == 4:
+                            if len(in_shape) == 4:
                                 axis = _NHWC_TO_NCHW_AXIS[axis]
                             y = ca.argmax(x_arg, axis)
                         env[out_ids[0]] = ca.cast(y, _CA_DTYPE[out_t.Type()])
+                        is_nchw[out_ids[0]] = False
+                        is_cf[out_ids[0]] = False
 
                     elif op_name == "SOFTMAX":
                         y = ca.softmax(to_std(in_ids[0]), -1)
                         env[out_ids[0]] = y
+                        is_nchw[out_ids[0]] = False
                         is_cf[out_ids[0]] = False
 
                     elif op_name == "LOGISTIC":
@@ -978,7 +1005,7 @@ def convert_tflite_to_coreai(
                             y = _apply_activation(y, opts.FusedActivationFunction())
                             y = _emit_sym_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
                             env[out_ids[0]] = y
-                            is_nchw[out_ids[0]] = is_nchw.get(in_ids[0], False)
+                            is_nchw[out_ids[0]] = is_nchw.get(in_ids[0], False) or is_nchw.get(in_ids[1], False)
                             is_cf[out_ids[0]] = False
 
                     elif op_name == "SUB":

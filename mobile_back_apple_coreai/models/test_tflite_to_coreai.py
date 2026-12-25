@@ -1,0 +1,552 @@
+# Copyright 2026 The MLPerf Authors. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ==============================================================================
+"""Unit tests for tflite_to_coreai helpers and NCHW layout propagation."""
+
+import importlib
+import os
+from pathlib import Path
+import sys
+import tempfile
+import types
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+
+class _DummyValue:
+    def __init__(self, op, *args, **kwargs):
+        self.op = op
+        self.args = args
+        self.kwargs = kwargs
+
+
+class _DummyContext:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+
+class _DummyModule:
+    @classmethod
+    def create(cls):
+        return _DummyContext()
+
+
+class _DummyGraphOp:
+    def __init__(self, name, input_types, result_types, input_names, loc):
+        self.arguments = [_DummyValue("arg", n) for n in input_names]
+        self.block = _DummyContext()
+        self.outputs_dict = None
+
+    def set_outputs_spec_from_dict(self, out_dict):
+        self.outputs_dict = out_dict
+
+
+class _DummyTensorType:
+    def __init__(self, shape, dtype):
+        self.shape = shape
+        self.dtype = dtype
+
+    def _to_mlir(self):
+        return (tuple(self.shape), self.dtype)
+
+
+def _install_stubs():
+    """Install lightweight stubs for coreai, tflite, and flatbuffers if absent."""
+    try:
+        importlib.import_module("coreai.authoring")
+        importlib.import_module("tflite")
+        importlib.import_module("flatbuffers")
+        return False
+    except ImportError:
+        pass
+
+    coreai_mod = types.ModuleType("coreai")
+    authoring = types.ModuleType("coreai.authoring")
+    ops_mod = types.ModuleType("coreai.authoring._ops")
+    ops_mod.unwrap_value = lambda v: v
+    const_mod = types.ModuleType("coreai.authoring.constant")
+    const_mod.constant = lambda arr: _DummyValue("const", arr)
+    func_mod = types.ModuleType("coreai.authoring.func")
+    func_mod.Value = object
+
+    authoring.float32 = "f32"
+    authoring.float16 = "f16"
+    authoring.int32 = "i32"
+    authoring.int8 = "i8"
+    authoring.uint8 = "u8"
+    authoring.Context = _DummyContext
+    authoring.Module = _DummyModule
+    authoring.TensorType = _DummyTensorType
+    authoring.AIProgram = lambda mod: types.SimpleNamespace(save_asset=lambda p: None)
+    authoring._ops = ops_mod
+    authoring.constant = const_mod
+    authoring.func = func_mod
+
+    for fn in (
+        "relu",
+        "broadcasting_minimum",
+        "broadcasting_maximum",
+        "broadcasting_mul",
+        "broadcasting_sub",
+        "broadcasting_add",
+        "quantize",
+        "dequantize",
+        "cast",
+        "reshape",
+        "transpose",
+        "pad",
+        "conv2d",
+        "reduce_mean",
+        "concat",
+        "split",
+        "interpolate",
+        "argmax",
+        "softmax",
+    ):
+        setattr(authoring, fn, lambda *a, _fn=fn, **kw: _DummyValue(_fn, *a, **kw))
+
+    compiler_mod = types.ModuleType("coreai._compiler")
+    dialects_mod = types.ModuleType("coreai._compiler.dialects")
+    coreai_dialect = types.ModuleType("coreai._compiler.dialects.coreai")
+    coreai_dialect.GraphOp = _DummyGraphOp
+    ir_mod = types.ModuleType("coreai._compiler.ir")
+    ir_mod.Location = types.SimpleNamespace(unknown=lambda: None)
+
+    coreai_mod.authoring = authoring
+    coreai_mod._compiler = compiler_mod
+    compiler_mod.dialects = dialects_mod
+    compiler_mod.ir = ir_mod
+    dialects_mod.coreai = coreai_dialect
+
+    tflite_mod = types.ModuleType("tflite")
+    tflite_mod.TensorType = types.SimpleNamespace(
+        FLOAT32=0, FLOAT16=1, INT32=2, UINT8=3, INT64=4, BOOL=6, INT16=7, INT8=9
+    )
+    tflite_mod.BuiltinOperator = types.SimpleNamespace(
+        ADD=0,
+        AVERAGE_POOL_2D=1,
+        CONCATENATION=2,
+        CONV_2D=3,
+        DEPTHWISE_CONV_2D=4,
+        ARG_MAX=5,
+        MEAN=6,
+        RELU=7,
+        RESHAPE=8,
+        RESIZE_BILINEAR=9,
+        SPLIT=10,
+        SOFTMAX=11,
+    )
+    tflite_mod.ActivationFunctionType = types.SimpleNamespace(NONE=0, RELU=1, RELU6=3)
+    tflite_mod.Padding = types.SimpleNamespace(SAME=0, VALID=1)
+    class _ModelStub:
+        @staticmethod
+        def GetRootAsModel(buf, offset):
+            return None
+
+    tflite_mod.Model = _ModelStub
+    tflite_mod.Tensor = object
+    tflite_mod.SubGraph = object
+    tflite_mod.Operator = object
+
+    class _OptsBase:
+        def Init(self, data, pos):
+            self._d = data
+
+    class _Pool2DOptions(_OptsBase):
+        def FilterHeight(self):
+            return self._d["kh"]
+
+        def FilterWidth(self):
+            return self._d["kw"]
+
+        def StrideH(self):
+            return self._d["sh"]
+
+        def StrideW(self):
+            return self._d["sw"]
+
+        def Padding(self):
+            return self._d["pad"]
+
+        def FusedActivationFunction(self):
+            return self._d.get("act", 0)
+
+    class _ReducerOptions(_OptsBase):
+        def KeepDims(self):
+            return self._d["keep_dims"]
+
+    class _ConcatenationOptions(_OptsBase):
+        def Axis(self):
+            return self._d["axis"]
+
+        def FusedActivationFunction(self):
+            return self._d.get("act", 0)
+
+    class _SplitOptions(_OptsBase):
+        def NumSplits(self):
+            return self._d["num_splits"]
+
+    class _ResizeBilinearOptions(_OptsBase):
+        def AlignCorners(self):
+            return self._d.get("align_corners", False)
+
+    tflite_mod.Pool2DOptions = _Pool2DOptions
+    tflite_mod.ReducerOptions = _ReducerOptions
+    tflite_mod.ConcatenationOptions = _ConcatenationOptions
+    tflite_mod.SplitOptions = _SplitOptions
+    tflite_mod.ResizeBilinearOptions = _ResizeBilinearOptions
+
+    fb_mod = types.ModuleType("flatbuffers")
+    fb_mod.flexbuffers = types.SimpleNamespace(Loads=lambda b: {})
+
+    sys.modules["coreai"] = coreai_mod
+    sys.modules["coreai.authoring"] = authoring
+    sys.modules["coreai.authoring._ops"] = ops_mod
+    sys.modules["coreai.authoring.constant"] = const_mod
+    sys.modules["coreai.authoring.func"] = func_mod
+    sys.modules["coreai._compiler"] = compiler_mod
+    sys.modules["coreai._compiler.dialects"] = dialects_mod
+    sys.modules["coreai._compiler.dialects.coreai"] = coreai_dialect
+    sys.modules["coreai._compiler.ir"] = ir_mod
+    sys.modules["tflite"] = tflite_mod
+    sys.modules["flatbuffers"] = fb_mod
+    return True
+
+
+_USING_STUBS = _install_stubs()
+import tflite_to_coreai as tc
+
+
+class _FakeBuf:
+    def __init__(self, arr):
+        self._arr = arr
+
+    def DataLength(self):
+        return 0 if self._arr is None else self._arr.nbytes
+
+    def DataAsNumpy(self):
+        return np.frombuffer(self._arr.tobytes(), dtype=np.uint8)
+
+
+class _FakeTensor:
+    def __init__(self, tid, name, shape, ttype, arr=None):
+        self._tid = tid
+        self._name = name.encode("utf-8")
+        self._shape = list(shape)
+        self._ttype = ttype
+        self._buf_arr = arr
+
+    def Name(self):
+        return self._name
+
+    def Shape(self, i):
+        return self._shape[i]
+
+    def ShapeLength(self):
+        return len(self._shape)
+
+    def Type(self):
+        return self._ttype
+
+    def Buffer(self):
+        return self._tid
+
+    def Quantization(self):
+        return None
+
+
+class _FakeOp:
+    def __init__(self, opcode_idx, inputs, outputs, options=None):
+        self._opcode_idx = opcode_idx
+        self._inputs = list(inputs)
+        self._outputs = list(outputs)
+        self._options = options or {}
+
+    def OpcodeIndex(self):
+        return self._opcode_idx
+
+    def Inputs(self, i):
+        return self._inputs[i]
+
+    def InputsLength(self):
+        return len(self._inputs)
+
+    def Outputs(self, i):
+        return self._outputs[i]
+
+    def OutputsLength(self):
+        return len(self._outputs)
+
+    def BuiltinOptions(self):
+        return types.SimpleNamespace(Bytes=self._options, Pos=0)
+
+
+class _FakeSubGraph:
+    def __init__(self, tensors, ops, inputs, outputs):
+        self._tensors = tensors
+        self._ops = ops
+        self._inputs = inputs
+        self._outputs = outputs
+
+    def Tensors(self, i):
+        return self._tensors[i]
+
+    def TensorsLength(self):
+        return len(self._tensors)
+
+    def Operators(self, i):
+        return self._ops[i]
+
+    def OperatorsLength(self):
+        return len(self._ops)
+
+    def Inputs(self, i):
+        return self._inputs[i]
+
+    def InputsLength(self):
+        return len(self._inputs)
+
+    def Outputs(self, i):
+        return self._outputs[i]
+
+    def OutputsLength(self):
+        return len(self._outputs)
+
+
+class _FakeModel:
+    def __init__(self, opcode_ids, tensors, ops, inputs, outputs):
+        self._opcodes = [
+            types.SimpleNamespace(BuiltinCode=lambda _c=c: _c, CustomCode=lambda: None)
+            for c in opcode_ids
+        ]
+        self._sg = _FakeSubGraph(tensors, ops, inputs, outputs)
+        self._bufs = [_FakeBuf(t._buf_arr) for t in tensors]
+
+    def OperatorCodesLength(self):
+        return len(self._opcodes)
+
+    def OperatorCodes(self, i):
+        return self._opcodes[i]
+
+    def Subgraphs(self, i):
+        return self._sg
+
+    def Buffers(self, i):
+        return self._bufs[i]
+
+
+def _run_mock_convert(model):
+    """Run convert_tflite_to_coreai on a fake model while recording emitted ca.* calls."""
+    recorded = []
+    ca = tc.ca
+    saved = {}
+    for fn in (
+        "relu",
+        "broadcasting_minimum",
+        "broadcasting_maximum",
+        "broadcasting_mul",
+        "broadcasting_sub",
+        "broadcasting_add",
+        "quantize",
+        "dequantize",
+        "cast",
+        "reshape",
+        "transpose",
+        "pad",
+        "conv2d",
+        "reduce_mean",
+        "concat",
+        "split",
+        "interpolate",
+        "argmax",
+        "softmax",
+    ):
+        saved[fn] = getattr(ca, fn)
+
+        def _make_recorder(name):
+            def _rec(*args, **kwargs):
+                val = _DummyValue(name, *args, **kwargs)
+                recorded.append((name, args, kwargs, val))
+                return val
+
+            return _rec
+
+        setattr(ca, fn, _make_recorder(fn))
+
+    # Provide a split() that returns a list of values matching requested sizes.
+    def _rec_split(x, sizes, axis):
+        parts = [_DummyValue("split_part", i, axis) for i in range(len(sizes))]
+        recorded.append(("split", (x, sizes, axis), {}, parts))
+        return parts
+
+    ca.split = _rec_split
+
+    with tempfile.TemporaryDirectory() as tmp:
+        in_path = Path(tmp) / "in.tflite"
+        out_path = Path(tmp) / "out.aimodel"
+        in_path.write_bytes(b"fake")
+        with patch.object(tc.tflite.Model, "GetRootAsModel", return_value=model):
+            try:
+                tc.convert_tflite_to_coreai(
+                    in_path, out_path, symmetric_w8a8=False, batch_size=1
+                )
+            finally:
+                for fn, orig in saved.items():
+                    setattr(ca, fn, orig)
+    return recorded
+
+
+class TestHelpers(unittest.TestCase):
+    def test_same_padding(self):
+        self.assertEqual(tc._same_padding(8, 8, 3, 3, 1, 1, 1, 1), (1, 1, 1, 1))
+        self.assertEqual(tc._same_padding(7, 7, 3, 3, 2, 2, 1, 1), (1, 1, 1, 1))
+        self.assertEqual(tc._same_padding(8, 8, 3, 3, 2, 2, 1, 1), (0, 1, 0, 1))
+
+    def test_symmetric_scale(self):
+        q_i8 = {
+            "scales": np.array([0.5], dtype=np.float32),
+            "zps": np.array([0], dtype=np.int64),
+            "ttype": tc.tflite.TensorType.INT8,
+        }
+        self.assertAlmostEqual(tc._symmetric_scale(q_i8), 64.0 / 127.0, places=6)
+
+        q_u8 = {
+            "scales": np.array([1.0], dtype=np.float32),
+            "zps": np.array([0], dtype=np.int64),
+            "ttype": tc.tflite.TensorType.UINT8,
+        }
+        self.assertAlmostEqual(tc._symmetric_scale(q_u8), 255.0 / 127.0, places=6)
+
+    def test_nhwc_to_nchw_shape(self):
+        self.assertEqual(tc._nhwc_to_nchw_shape([1, 4, 5, 3]), (1, 3, 4, 5))
+        self.assertEqual(tc._nhwc_to_nchw_shape([1, 10]), (1, 10))
+
+    def test_normalize_axis(self):
+        self.assertEqual(tc._normalize_axis(-1, 4), 3)
+        self.assertEqual(tc._normalize_axis(-2, 4), 2)
+        self.assertEqual(tc._normalize_axis(1, 4), 1)
+        self.assertEqual(tc._normalize_axis(3, 4), 3)
+
+
+@unittest.skipUnless(_USING_STUBS, "layout mocking tests use stubbed coreai/tflite")
+class TestLayoutPropagation(unittest.TestCase):
+    def test_resize_bilinear_to_concat_positive_and_negative_channel_axis(self):
+        BO = tc.tflite.BuiltinOperator
+        F16 = tc.tflite.TensorType.FLOAT16
+        for axis in (3, -1):
+            tensors = [
+                _FakeTensor(0, "in", [1, 4, 4, 8], F16),
+                _FakeTensor(1, "size", [2], tc.tflite.TensorType.INT32, np.array([8, 8], np.int32)),
+                _FakeTensor(2, "up", [1, 8, 8, 8], F16),
+                _FakeTensor(3, "skip", [1, 8, 8, 8], F16),
+                _FakeTensor(4, "out", [1, 8, 8, 16], F16),
+            ]
+            ops = [
+                _FakeOp(0, [0, 1], [2], {"align_corners": False}),
+                _FakeOp(1, [2, 3], [4], {"axis": axis}),
+            ]
+            model = _FakeModel([BO.RESIZE_BILINEAR, BO.CONCATENATION], tensors, ops, [0, 3], [4])
+            recorded = _run_mock_convert(model)
+            concats = [args for name, args, _, _ in recorded if name == "concat"]
+            self.assertEqual(len(concats), 1)
+            self.assertEqual(concats[0][0], 1, f"axis={axis} should map to NCHW channel axis 1")
+
+    def test_average_pool_to_reshape_transposes_nchw_to_nhwc(self):
+        BO = tc.tflite.BuiltinOperator
+        F16 = tc.tflite.TensorType.FLOAT16
+        tensors = [
+            _FakeTensor(0, "in", [1, 4, 4, 3], F16),
+            _FakeTensor(1, "pool", [1, 2, 2, 3], F16),
+            _FakeTensor(2, "flat", [1, 12], F16),
+        ]
+        ops = [
+            _FakeOp(0, [0], [1], {"kh": 2, "kw": 2, "sh": 2, "sw": 2, "pad": tc.tflite.Padding.VALID}),
+            _FakeOp(1, [1], [2]),
+        ]
+        model = _FakeModel([BO.AVERAGE_POOL_2D, BO.RESHAPE], tensors, ops, [0], [2])
+        recorded = _run_mock_convert(model)
+        transposes = [
+            list(args[1]) for name, args, _, _ in recorded if name == "transpose"
+        ]
+        self.assertIn([0, 2, 3, 1], transposes)
+
+    def test_split_negative_axis_remaps_and_propagates_nchw(self):
+        BO = tc.tflite.BuiltinOperator
+        F16 = tc.tflite.TensorType.FLOAT16
+        tensors = [
+            _FakeTensor(0, "axis", [1], tc.tflite.TensorType.INT32, np.array([-1], np.int32)),
+            _FakeTensor(1, "in", [1, 4, 4, 6], F16),
+            _FakeTensor(2, "p0", [1, 4, 4, 3], F16),
+            _FakeTensor(3, "p1", [1, 4, 4, 3], F16),
+            _FakeTensor(4, "out", [1, 4, 4, 6], F16),
+        ]
+        ops = [
+            _FakeOp(0, [0, 1], [2, 3], {"num_splits": 2}),
+            _FakeOp(1, [2, 3], [4], {"axis": -1}),
+        ]
+        model = _FakeModel([BO.SPLIT, BO.CONCATENATION], tensors, ops, [1], [4])
+        recorded = _run_mock_convert(model)
+        splits = [args for name, args, _, _ in recorded if name == "split"]
+        self.assertEqual(len(splits), 1)
+        self.assertEqual(splits[0][2], 1)
+        concats = [args for name, args, _, _ in recorded if name == "concat"]
+        self.assertEqual(len(concats), 1)
+        self.assertEqual(concats[0][0], 1)
+
+    def test_mean_keep_dims_nchw_propagation(self):
+        BO = tc.tflite.BuiltinOperator
+        F16 = tc.tflite.TensorType.FLOAT16
+        for keep_dims, expect_transpose in ((True, True), (False, False)):
+            out_shape = [1, 1, 1, 3] if keep_dims else [1, 3]
+            tensors = [
+                _FakeTensor(0, "in", [1, 4, 4, 3], F16),
+                _FakeTensor(1, "axes", [2], tc.tflite.TensorType.INT32, np.array([1, 2], np.int32)),
+                _FakeTensor(2, "mean_out", out_shape, F16),
+            ]
+            ops = [_FakeOp(0, [0, 1], [2], {"keep_dims": keep_dims})]
+            model = _FakeModel([BO.MEAN], tensors, ops, [0], [2])
+            recorded = _run_mock_convert(model)
+            transposes = [
+                list(args[1]) for name, args, _, _ in recorded if name == "transpose"
+            ]
+            if expect_transpose:
+                self.assertIn([0, 2, 3, 1], transposes)
+            else:
+                self.assertNotIn([0, 2, 3, 1], transposes)
+
+    def test_relu_preserves_nchw(self):
+        BO = tc.tflite.BuiltinOperator
+        F16 = tc.tflite.TensorType.FLOAT16
+        tensors = [
+            _FakeTensor(0, "in", [1, 4, 4, 3], F16),
+            _FakeTensor(1, "relu_out", [1, 4, 4, 3], F16),
+        ]
+        ops = [_FakeOp(0, [0], [1])]
+        model = _FakeModel([BO.RELU], tensors, ops, [0], [1])
+        recorded = _run_mock_convert(model)
+        transposes = [
+            list(args[1]) for name, args, _, _ in recorded if name == "transpose"
+        ]
+        self.assertIn([0, 2, 3, 1], transposes)
+
+
+if __name__ == "__main__":
+    unittest.main()

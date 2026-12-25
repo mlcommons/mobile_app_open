@@ -42,7 +42,7 @@ python3 mobile_back_apple_coreai/models/tflite_to_coreai.py \
 | `super_resolution` | `edsr_f32b5_full_qint8.tflite` | `edsr_w8a8.aimodel` | `data-format: NCHW`, default `GPU`* |
 | `natural_language_processing` | `mobilebert_int8_384_nnapi.tflite` | `mobilebert_w8a8.aimodel` | default `ANE` |
 
-*\*Defaults to `GPU` on iOS due to the iOS 27.3 ANE per-query memory leak on large spatial outputs (see [iOS 27.3 ANE Memory Leak](#ios-273-ane-memory-leak) below). `ANE` and `Auto` remain selectable in the app.*
+*\*Defaults to `GPU` on iOS due to the iOS 27.3 ANE per-query memory leak on large spatial outputs (see [iOS 27.3 ANE Memory Issue](#ios-273-ane-memory-issue) below). `ANE` and `Auto` remain selectable in the app.*
 
 ## Copy-Pasteable Commands
 
@@ -73,29 +73,35 @@ $PYTHON $SCRIPT /tmp/coreai_models_other/mobilebert_int8_384_nnapi.tflite $OUT/m
 ## Key CoreAI / ANE Lowering Details & Gotchas
 
 ### 1. Symmetric W8A8 & `UINT8`-Only Range Clamping
+
 * `_emit_sym_qdq` re-emits TFLite activations as symmetric `int8` (`zero_point=0`) `ca.quantize` / `ca.dequantize` pairs so ANE can execute W8A8 convolutions directly.
 * `_clamp_to_quant_range` is intentionally restricted to **`UINT8` tensors only**:
   * On `mobiledet_qat.tflite`, `UINT8` output quantization ranges encode implicit `Relu6` bounds; skipping clamping produces `NaN` in `fp16`.
   * On `INT8` models (especially MobileBERT), clamping inserts ~2,000 extra `broadcasting_maximum` / `broadcasting_minimum` ops that prevent `conv2d + quantize` fusion on ANE (`7.28 ms → 5.33 ms`, `90.21 → 93.78` F1 on `squad_eval_mini`).
 
 ### 2. Per-Channel Weight Re-Quantization
+
 * `UINT8` or per-tensor quantized weights (`len(scales) == 1`, e.g., MOSAIC) cause MPSGraph `contracting dimensions differ` failures if lowered directly.
 * `_dequantize_weights_oihw` re-quantizes them to per-channel symmetric `int8` (`axis=0`, `zero_point=0`).
 
 ### 3. MOSAIC (`RESIZE_BILINEAR` & `ARG_MAX`)
+
 * **`4×` / `8×` `RESIZE_BILINEAR`:** ANE compilation fails with a `PIXEL_SHUFFLE` error on large integer upsampling factors. `tflite_to_coreai.py` chains `2×` `ca.interpolate(..., "linear")` stages instead.
 * **`ARG_MAX` axis:** `ca.argmax(x, axis=1)` on NCHW degrades ANE accuracy (`0.118 mIoU`). Inputs are transposed to NHWC and `ca.argmax(x, axis=3)` is emitted instead (`0.3092 mIoU`).
 
 ### 4. MobileDet (`TFLite_Detection_PostProcess`)
+
 * The TFLite custom post-process op is parsed with `flexbuffers` and lowered directly into the `.aimodel` graph as `fp16` box decoding plus a 1-pass vectorized Fast NMS (`k_top = min(32, num_anchors)`, `max_detections = 10`), avoiding CPU round-trips for box decoding/NMS.
 
 ### 5. MobileBERT ANE Delegation (`Code=4097` Fix & Attention Fusion)
+
 * **Why naive `FULLY_CONNECTED` falls back to GPU:** Lowering constant-weight `FULLY_CONNECTED` via `ca.batch_matmul` with `ca.dequantize(..., axis=1)` crashes `com.apple.ANELargeModelCompilerService` with `NSCocoaErrorDomain Code=4097`, silently falling back the entire 24-layer model to GPU (`8.03 ms` med).
 * **`1×1` `ca.conv2d` lowering:** Constant-weight `FULLY_CONNECTED` is lowered to `1×1` `ca.conv2d` with `w_oihw [out_dim, in_dim, 1, 1]` and `axis=0` `ca.dequantize` in a tracked channel-first `[1, C, 1, M]` (`is_cf`) layout through `ADD`, `MUL`, `RESHAPE`, and `QUANTIZE`. This compiles the entire MobileBERT graph into **1 single ANE region** with zero `Code=4097` errors (`5.33 ms` med, `93.78` F1 on `squad_eval_mini`).
 * **4-head attention matmul fusion (Pre-pass 1):** `mobilebert_int8_384_nnapi.tflite` unrolls 4-head attention into 4 separate dynamic `FULLY_CONNECTED` ops followed by `CONCATENATION`. Pre-pass 1 fuses each block back into a single 4D `ca.batch_matmul` (**−1,248 ops**).
 * **Q/K/V/Context transpose elimination (Pre-pass 2):** Algebraically simplifies `[1, C, 1, M] ↔ [1, H, D, M] ↔ [1, H, M, D]` split/merge-head chains around channel-first projections (**−144 transposes**).
 
 ### 6. Static Batching for Offline (`--batch-size 16`)
+
 * `InferenceFunction.run` is **not re-entrant** on a single instance (concurrent calls corrupt outputs and drop accuracy).
 * CoreAI also **serializes ANE dispatches across independent `AIModel` instances** (`1,230 Samples/s` with 4 workers vs `1,222 QPS` SingleStream).
 * Exporting `mobilenetv4_tflite_w8a8_b16.aimodel` with `--batch-size 16` executes `[16, 3, 384, 384] → [16, 1000]` in a single ANE call (**`2,862.04 Samples/s`** on M6, `82.00%` accuracy; `b=4`: `2,320.94`, `b=8`: `2,557.30`). `CoreAIExecutor` automatically detects the model's leading batch dimension (`modelBatch`) and chunks larger `batch_size` requests into contiguous `IOSurface` buffers.
@@ -103,6 +109,7 @@ $PYTHON $SCRIPT /tmp/coreai_models_other/mobilebert_int8_384_nnapi.tflite $OUT/m
 * Note: `b=32` compiles offline via `xcrun coreai-build compile` (`h18g` `17.6s` / `h19p` `33.6s`), but stalled on runtime load/execution on M6, so **`batch_size=16`** (`7.3s` `h18g` / `13.4s` `h19p` compile) is used.
 
 ### 7. EDSR Direct-NHWC `DEPTH_TO_SPACE` Output
+
 * When `DEPTH_TO_SPACE` is a graph output (as in EDSR `[1, 12, 540, 960] → [1, 1080, 1920, 3]`), `tflite_to_coreai.py` permutes `[n, bs, bs, c_out, h, w]` directly with `[0, 4, 1, 5, 2, 3]` into NHWC in a single op. This eliminates a second full-resolution NCHW→NHWC transpose that failed `ANECCompileOffline` on `h19p` (A20 Pro) and preserves exact `33.81 dB` PSNR.
 
 ## Staging Models on iOS
@@ -147,13 +154,13 @@ bazel-bin/flutter/cpp/binary/main external natural_language_processing \
   --min_query_count=10 --min_duration_ms=0 \
   --output_dir=/tmp/coreai_nlp_out
 
-# Example: Offline MobileNetV4 (batch_size=4) PerformanceOnly
+# Example: Offline MobileNetV4 (batch_size=16) PerformanceOnly
 bazel-bin/flutter/cpp/binary/main external image_classification_offline_v2 \
-  --model_file=/tmp/coreai_native/mobilenetv4_tflite_w8a8_b4.aimodel \
+  --model_file=/tmp/coreai_native/mobilenetv4_tflite_w8a8_b16.aimodel \
   --lib_path=bazel-bin/mobile_back_apple_coreai/cpp/backend_coreai/libcoreaibackend.so \
   --images_directory=/tmp/coreai_datasets/imagenet_tiny \
   --groundtruth_file=flutter/assets/datasets/imagenet_tiny_val.txt \
-  --offset=0 --scenario=Offline --batch_size=4 --mode=PerformanceOnly \
+  --offset=0 --scenario=Offline --batch_size=16 --mode=PerformanceOnly \
   --min_query_count=8192 --min_duration_ms=3000 \
   --output_dir=/tmp/coreai_offline_test
 ```
