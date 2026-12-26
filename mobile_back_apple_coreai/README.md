@@ -13,9 +13,24 @@ Measured on **Apple M6** (`macOS 27.3`, Build `26C62`) using the MLPerf Mobile C
 | **`image_classification_v2`** | `mobilenetv4_tflite_w8a8.aimodel` | ANE | **1,228.42 QPS** | `0.81 ms` / `0.83 ms` | `82.00%` | 1,162.23 QPS | `0.86 ms` / `0.88 ms` | `82.00%` | **1.06×** |
 | **`image_classification_offline_v2`** | `mobilenetv4_tflite_w8a8_b16.aimodel` | ANE (`b=16`) | **2,862.04 Samples/s** | — | `82.00%` | 2,612.81 Samples/s (`b=32`) | — | `82.00%` | **1.10×** |
 | **`object_detection`** | `mobiledet_w8a8.aimodel` | ANE | 587.55 QPS | `1.56 ms` / `1.62 ms` | `0.2447 mAP` | **1,723.67 QPS** | `0.58 ms` / `0.61 ms` | `0.2516 mAP` | 0.34× |
-| **`image_segmentation_v2`** | `mosaic_w8a8.aimodel` | GPU *(iOS default)* | 238.95 QPS | `3.72 ms` / `3.84 ms` | `0.2684 mIoU` | **553.20 QPS** | `1.73 ms` / `1.74 ms` | `0.3303 mIoU` | 0.43× |
+| **`image_segmentation_v2`** | `mosaic_w8a8.aimodel` | GPU *(iOS default)* | 238.95 QPS | `3.72 ms` / `3.84 ms` | `0.2684 mIoU`† | **553.20 QPS** | `1.73 ms` / `1.74 ms` | `0.3303 mIoU` | 0.43× |
 | **`super_resolution`** | `edsr_w8a8.aimodel` | GPU *(iOS default)* | 27.87 QPS | `30.89 ms` / `31.01 ms` | `33.81 dB` | **194.45 QPS** | `4.94 ms` / `4.95 ms` | `33.75 dB` | 0.14× |
 | **`natural_language_processing`** | `mobilebert_w8a8.aimodel` | ANE | 164.23 QPS | `5.33 ms` / `5.40 ms` | **`93.7788` F1** (`100.00` tiny) | **237.78 QPS** | `4.20 ms` / `4.22 ms` | `92.6121` F1 (`100.00` tiny) | 0.69× |
+
+*†Recorded with the initial symmetric W8A8 MOSAIC export; re-exporting with `--no-symmetric` (W8A16) achieves `0.3110 mIoU` on macOS M4 GPU (`0.3111` ANE, `0.3109` CPU) and iPhone 17 Pro GPU (see [`models/README.md`](models/README.md#3-mosaic-resize_bilinear--arg_max)).*
+
+### iPhone 17 Pro (`iOS 27.3.1`, Release) Results
+
+Measured on **iPhone 17 Pro** (`iPhone18,1`, Apple A19, `iOS 27.3.1` Build `24C101`) using Release mode (`WITH_APPLE=1 WITH_COREAI=1 WITH_TFLITE=1`, `libcoreaibackend`, tiny accuracy datasets, all runs `VALID`):
+
+| Benchmark | CoreAI Model | Accel | Throughput | Mean / p90 Latency | Accuracy (dataset, samples) |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **`image_classification_v2`** | `mobilenetv4_tflite_w8a8.aimodel` | ANE (`b=1`) | `949.89 QPS` | `1.01 ms` / `1.05 ms` | `82.00%` (`imagenet_tiny`, 100) |
+| **`image_classification_offline_v2`** | `mobilenetv4_tflite_w8a8_b16.aimodel` | ANE (`b=16`) | `1,231.41 Samples/s` | — | `80.00%` (`imagenet_tiny`, 16) |
+| **`object_detection`** | `mobiledet_w8a8.aimodel` | ANE (`b=1`) | `345.86 QPS` | `13.15 ms` / `2.89 ms` | `0.4517 mAP` (`coco-test`, 10) |
+| **`image_segmentation_v2`** | `mosaic_w8a8.aimodel` (`--no-symmetric`) | GPU (`b=1`) | `161.58 QPS` | `11.03 ms` / `6.19 ms` | `0.3110 mIoU` (`ade20k_tiny`, 30) |
+| **`super_resolution`** | `edsr_w8a8.aimodel` | GPU (`b=1`) | `15.13 QPS` | `64.51 ms` / `66.08 ms` | `33.81 dB` (`snusr_tiny`, 2) |
+| **`natural_language_processing`** | `mobilebert_w8a8.aimodel` | ANE (`b=1`) | `93.53 QPS` | `123.64 ms` / `10.69 ms` | `100.0000` (`squad_eval_tiny`, 10) |
 
 ### CoreAI ANE Reference Numbers (Previously Measured on M6)
 
@@ -28,17 +43,19 @@ On macOS 27.3, ANE does **not** suffer from the iOS 27.3 per-query memory leak t
 
 ### CoreML Reference Models Used
 
-* `image_classification_v2` / `image_classification_offline_v2`: `flutter/assets/models/MobilenetV4_Large_NCHW_w8a8.mlpackage` (`cpu&gpu&ane`)
-* `object_detection`: `/private/tmp/coreml_od_test/MobileDet_w8a8.mlpackage` (`cpu&gpu&ane`)
-* `image_segmentation_v2`: `/private/tmp/coreml_test/mosaic_tflite_asym.mlpackage` (`cpu&gpu&ane`)
-* `super_resolution`: `flutter/assets/models/edsr_f32b5_tflite_sym.mlpackage` (`cpu&gpu&ane`)
-* `natural_language_processing`: `/private/tmp/coreml_nlp_test/mobilebert_qat_w8a8_sym_all.mlpackage` (`cpu&gpu&ane`)
+From [`mobile_back_apple/cpp/backend_coreml/coreml_settings.pbtxt`](../mobile_back_apple/cpp/backend_coreml/coreml_settings.pbtxt) (all `cpu&gpu&ane`):
+
+* `image_classification_v2` / `image_classification_offline_v2`: `https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/MobilenetV4_Large_NCHW_w8a8.mlpackage.zip`
+* `object_detection`: `https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/MobileDet_w8a8.mlpackage.zip`
+* `image_segmentation_v2`: `https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/mosaic_tflite_asym.mlpackage.zip`
+* `super_resolution`: `https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/edsr_f32b5_tflite_sym.mlpackage.zip`
+* `natural_language_processing`: `https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/mobilebert_qat_w8a8_sym_all.mlpackage.zip`
 
 ## Notes
 
 * **`image_classification_v2`:** CoreAI ANE slightly edges out CoreML (`1,228.42` vs `1,162.23 QPS`, identical `82.00%` accuracy).
 * **`image_classification_offline_v2`:** Static batching scales cleanly on M6 ANE (`82.00%` accuracy across all): `b=4` `2,320.94 Samples/s`, `b=8` `2,557.30 Samples/s`, **`b=16` `2,862.04 Samples/s`** (**1.10×** CoreML `b=32` at `2,612.81 Samples/s`). `b=32` compiled offline to `h18g` (`17.6s`, `41 MB`) / `h19p` (`33.6s`, `40 MB`) but stalled during runtime loading/execution.
-* **`object_detection`:** CoreAI executes `fp16` box decoding + 1-pass Fast NMS (`K=32`, `max_detections=10`) inside the `.aimodel` graph (`587.55 QPS`, `0.2447 mAP`). CoreML splits native `non_maximum_suppression` onto CPU while running the backbone on ANE (`1,723.67 QPS`, `0.2516 mAP`).
+* **`object_detection`:** CoreAI executes `fp16` box decoding + 1-pass Fast NMS (`K=32`, `max_detections=10`) inside the `.aimodel` graph (`587.55 QPS`, `0.2447 mAP` in the M6 table above; `0.4517 mAP` on 10-image `coco-test` tiny on iPhone 17 Pro). CoreML splits native `non_maximum_suppression` onto CPU while running the backbone on ANE (`1,723.67 QPS`, `0.2516 mAP`).
 * **`image_segmentation_v2` & `super_resolution`:** Both default to `GPU` in `coreai_settings.pbtxt` to avoid the iOS 27.3 ANE per-query output-buffer memory leak. On macOS M6 ANE (without the leak), EDSR beats CoreML (`264.65` vs `194.45 QPS`, `3.63 ms` vs `4.94 ms`).
 * **`natural_language_processing`:** CoreAI lowers constant-weight `FULLY_CONNECTED` to `1×1` `ca.conv2d` in channel-first `[1, C, 1, M]` layout with fused 4-head attention `batch_matmul`, compiling all 24 layers into a **single ANE region** with zero `Code=4097` fallback errors (`5.33 ms` med, `93.7788` F1 on `squad_eval_mini` vs CoreML `4.20 ms` med, `92.6121` F1).
 
@@ -50,18 +67,33 @@ mobile_back_apple_coreai/
 ├── README.md
 ├── cpp/backend_coreai/
 │   ├── BUILD
+│   ├── coreai_backend_test.cc
 │   ├── coreai_settings.pbtxt
+│   ├── coreai_transpose.h
 │   ├── coreai_util.swift
 │   └── main.cc
 └── models/
     ├── README.md
+    ├── test_tflite_to_coreai.py
     └── tflite_to_coreai.py
 ```
 
 ```shell
-# Build macOS backend shared library
-bazel build -c opt //mobile_back_apple_coreai/cpp/backend_coreai:libcoreaibackend.so
+# Build macOS CLI runner and backend shared library (Xcode 26+/27.3 flags)
+bazel build -c opt \
+  --host_cxxopt=-std=c++17 \
+  --cxxopt=-Wno-invalid-specialization \
+  --host_cxxopt=-Wno-invalid-specialization \
+  //flutter/cpp/binary:main \
+  //mobile_back_apple_coreai/cpp/backend_coreai:libcoreaibackend.so
 
-# Build iOS xcframeworks (with CoreML + CoreAI)
-WITH_APPLE=1 WITH_COREAI=1 make flutter/ios/libs
+# Build and install iOS app (with Core ML + CoreAI + TFLite)
+WITH_APPLE=1 WITH_COREAI=1 WITH_TFLITE=1 make flutter/ios/libs flutter/build-info
+(cd flutter && flutter build ios --release --no-pub)
+xcrun devicectl device install app --device <DEVICE_UDID> flutter/build/ios/iphoneos/Runner.app
+# Then stage .aimodel bundles into Documents/coreai/ per models/README.md
+
+# Run unit tests
+bazel test --host_cxxopt=-std=c++17 //mobile_back_apple_coreai/cpp/backend_coreai:coreai_backend_test
+pytest mobile_back_apple_coreai/models/test_tflite_to_coreai.py
 ```

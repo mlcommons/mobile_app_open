@@ -10,7 +10,8 @@ Requires macOS 27+ with the CoreAI SDK / local CoreAI framework and a Python vir
 
 | Package | Tested Version | Purpose |
 | :--- | :--- | :--- |
-| `coreai-core` | `1.0.0` | `coreai.authoring` IR builder & `.aimodel` exporter |
+| `coreai-core` | `1.0.0` | `coreai.authoring` IR builder & `.aimodel` exporter (from Apple's CoreAI SDK / local wheel, not public PyPI) |
+| `ml-dtypes` | `0.7.0` (`>= 0.5`) | Required by `coreai.authoring` (`float8_e8m0fnu`; older versions like `0.4.1` fail at import) |
 | `tflite` | `2.18.0` | Lightweight TFLite FlatBuffer parser |
 | `flatbuffers` | `26.12.11` | `flexbuffers` parsing for custom op options (`TFLite_Detection_PostProcess`) |
 | `numpy` | `2.5.5` | Weight/tensor reshaping and dequantization math |
@@ -18,7 +19,37 @@ Requires macOS 27+ with the CoreAI SDK / local CoreAI framework and a Python vir
 ```shell
 python3 -m venv venv
 source venv/bin/activate
-pip install coreai-core tflite flatbuffers numpy
+pip install /path/to/coreai_core-*.whl "ml-dtypes>=0.5" tflite flatbuffers numpy
+```
+
+*(If `coreai-core` is already installed in your CoreAI SDK Python environment, ensure `ml-dtypes>=0.5`, `tflite`, `flatbuffers`, and `numpy` are available.)*
+
+## Download Source `.tflite` Models
+
+Download the 5 official MLCommons reference `.tflite` models (checksums from [`tflite_settings_android.pbtxt`](../../mobile_back_tflite/cpp/backend_tflite/backend_settings/tflite_settings_android.pbtxt)):
+
+```shell
+SRC=/tmp/coreai_tflite
+mkdir -p "$SRC"
+
+curl -L -o "$SRC/MobileNetV4-Conv-Large-int8-ptq.tflite" \
+  "https://mobile.mlcommons-storage.org/app-resources/models/v4_0/tflite/MobileNetV4-Conv-Large-int8-ptq.tflite"
+curl -L -o "$SRC/mobiledet_qat.tflite" \
+  "https://mobile.mlcommons-storage.org/app-resources/models/v1_0/mobiledet_qat.tflite"
+curl -L -o "$SRC/mobile_segmenter_r4_quant_argmax_uint8.tflite" \
+  "https://mobile.mlcommons-storage.org/app-resources/models/v2_0/mobile_segmenter_r4_quant_argmax_uint8.tflite"
+curl -L -o "$SRC/edsr_f32b5_full_qint8.tflite" \
+  "https://mobile.mlcommons-storage.org/app-resources/models/v3_0/edsr_f32b5_full_qint8.tflite"
+curl -L -o "$SRC/mobilebert_int8_384_nnapi.tflite" \
+  "https://mobile.mlcommons-storage.org/app-resources/models/v0_7/mobilebert_int8_384_nnapi.tflite"
+
+# Expected MD5 checksums:
+# 590a7a88640a18d28b16b6f571cdfc93  MobileNetV4-Conv-Large-int8-ptq.tflite
+# 6c7af49d97a2b2488222d94936d2dc18  mobiledet_qat.tflite
+# b7a7620b8b818d64305b51ab796bfb1d  mobile_segmenter_r4_quant_argmax_uint8.tflite
+# 18ce6df0e4603f4b4ee5d04193708d9c  edsr_f32b5_full_qint8.tflite
+# 3944a2dee04a5f8a5fd016ac34c4d390  mobilebert_int8_384_nnapi.tflite
+md5 "$SRC"/*.tflite
 ```
 
 ## CLI Usage
@@ -35,8 +66,8 @@ python3 mobile_back_apple_coreai/models/tflite_to_coreai.py \
 
 | Benchmark ID | Source `.tflite` | Output `.aimodel` | `coreai_settings.pbtxt` Notes |
 | :--- | :--- | :--- | :--- |
-| `image_classification_v2` | `mobilenetv4_conv_large` static INT8 `.tflite` | `mobilenetv4_tflite_w8a8.aimodel` | `data-format: NCHW`, default `ANE` |
-| `image_classification_offline_v2` | `mobilenetv4_conv_large` static INT8 `.tflite` | `mobilenetv4_tflite_w8a8_b16.aimodel` | `data-format: NCHW`, `batch_size: 16`, default `ANE` |
+| `image_classification_v2` | `MobileNetV4-Conv-Large-int8-ptq.tflite` | `mobilenetv4_tflite_w8a8.aimodel` | `data-format: NCHW`, default `ANE` |
+| `image_classification_offline_v2` | `MobileNetV4-Conv-Large-int8-ptq.tflite` | `mobilenetv4_tflite_w8a8_b16.aimodel` | `data-format: NCHW`, `batch_size: 16`, default `ANE` |
 | `object_detection` | `mobiledet_qat.tflite` | `mobiledet_w8a8.aimodel` | `data-format: NCHW`, default `ANE` |
 | `image_segmentation_v2` | `mobile_segmenter_r4_quant_argmax_uint8.tflite` | `mosaic_w8a8.aimodel` | `data-format: NCHW`, default `GPU`* |
 | `super_resolution` | `edsr_f32b5_full_qint8.tflite` | `edsr_w8a8.aimodel` | `data-format: NCHW`, default `GPU`* |
@@ -47,27 +78,29 @@ python3 mobile_back_apple_coreai/models/tflite_to_coreai.py \
 ## Copy-Pasteable Commands
 
 ```shell
-PYTHON=/tmp/coreai_opt_venv/bin/python
+PYTHON=venv/bin/python
 SCRIPT=mobile_back_apple_coreai/models/tflite_to_coreai.py
-OUT=/tmp/coreai_native
+SRC=/tmp/coreai_tflite
+OUT=/tmp/coreai_models
+mkdir -p "$OUT"
 
 # 1. Image Classification v2 (SingleStream)
-$PYTHON $SCRIPT /private/tmp/coreai_models_int8_static.tflite $OUT/mobilenetv4_tflite_w8a8.aimodel
+"$PYTHON" "$SCRIPT" "$SRC/MobileNetV4-Conv-Large-int8-ptq.tflite" "$OUT/mobilenetv4_tflite_w8a8.aimodel"
 
 # 2. Image Classification Offline v2 (static batch_size=16)
-$PYTHON $SCRIPT /private/tmp/coreai_models_int8_static.tflite $OUT/mobilenetv4_tflite_w8a8_b16.aimodel --batch-size 16
+"$PYTHON" "$SCRIPT" "$SRC/MobileNetV4-Conv-Large-int8-ptq.tflite" "$OUT/mobilenetv4_tflite_w8a8_b16.aimodel" --batch-size 16
 
 # 3. Object Detection (MobileDet + in-CoreAI fp16 Fast NMS)
-$PYTHON $SCRIPT /tmp/coreai_models_other/mobiledet_qat.tflite $OUT/mobiledet_w8a8.aimodel
+"$PYTHON" "$SCRIPT" "$SRC/mobiledet_qat.tflite" "$OUT/mobiledet_w8a8.aimodel"
 
-# 4. Image Segmentation v2 (MOSAIC)
-$PYTHON $SCRIPT /tmp/coreai_models_other/mobile_segmenter_r4_quant_argmax_uint8.tflite $OUT/mosaic_w8a8.aimodel
+# 4. Image Segmentation v2 (MOSAIC; W8A16 --no-symmetric for GPU accuracy & speed)
+"$PYTHON" "$SCRIPT" "$SRC/mobile_segmenter_r4_quant_argmax_uint8.tflite" "$OUT/mosaic_w8a8.aimodel" --no-symmetric
 
 # 5. Super Resolution (EDSR)
-$PYTHON $SCRIPT /tmp/coreai_models_other/edsr_f32b5_full_qint8.tflite $OUT/edsr_w8a8.aimodel
+"$PYTHON" "$SCRIPT" "$SRC/edsr_f32b5_full_qint8.tflite" "$OUT/edsr_w8a8.aimodel"
 
 # 6. Natural Language Processing (MobileBERT, single ANE region)
-$PYTHON $SCRIPT /tmp/coreai_models_other/mobilebert_int8_384_nnapi.tflite $OUT/mobilebert_w8a8.aimodel
+"$PYTHON" "$SCRIPT" "$SRC/mobilebert_int8_384_nnapi.tflite" "$OUT/mobilebert_w8a8.aimodel"
 ```
 
 ## Key CoreAI / ANE Lowering Details & Gotchas
@@ -75,6 +108,7 @@ $PYTHON $SCRIPT /tmp/coreai_models_other/mobilebert_int8_384_nnapi.tflite $OUT/m
 ### 1. Symmetric W8A8 & `UINT8`-Only Range Clamping
 
 * `_emit_sym_qdq` re-emits TFLite activations as symmetric `int8` (`zero_point=0`) `ca.quantize` / `ca.dequantize` pairs so ANE can execute W8A8 convolutions directly.
+* `_emit_sym_qdq` and `_quantize_output` broadcast scale/zero-point along a non-unit channel/feature axis (`_pick_quant_axis`) rather than `axis=0` with length `1`, avoiding a CoreAI 27.3 unit-axis `quantize`/`dequantize` bug that corrupts CPU outputs and degraded iPhone 17 Pro GPU MOSAIC (`0.1212 mIoU`).
 * `_clamp_to_quant_range` is intentionally restricted to **`UINT8` tensors only**:
   * On `mobiledet_qat.tflite`, `UINT8` output quantization ranges encode implicit `Relu6` bounds; skipping clamping produces `NaN` in `fp16`.
   * On `INT8` models (especially MobileBERT), clamping inserts ~2,000 extra `broadcasting_maximum` / `broadcasting_minimum` ops that prevent `conv2d + quantize` fusion on ANE (`7.28 ms → 5.33 ms`, `90.21 → 93.78` F1 on `squad_eval_mini`).
@@ -88,6 +122,7 @@ $PYTHON $SCRIPT /tmp/coreai_models_other/mobilebert_int8_384_nnapi.tflite $OUT/m
 
 * **`4×` / `8×` `RESIZE_BILINEAR`:** ANE compilation fails with a `PIXEL_SHUFFLE` error on large integer upsampling factors. `tflite_to_coreai.py` chains `2×` `ca.interpolate(..., "linear")` stages instead.
 * **`ARG_MAX` axis:** `ca.argmax(x, axis=1)` on NCHW degrades ANE accuracy (`0.118 mIoU`). Inputs are transposed to NHWC and `ca.argmax(x, axis=3)` is emitted instead (`0.3092 mIoU`).
+* **`--no-symmetric` (W8A16) recommended:** MOSAIC has 76/103 `UINT8` (`zp=0`) activations and defaults to GPU on iOS; exporting with `--no-symmetric` avoids activation Q/DQ error and improves iPhone 17 Pro GPU from `0.2639 mIoU` / `158.36 QPS` (symmetric W8A8) to `0.3110 mIoU` / `161.58 QPS`.
 
 ### 4. MobileDet (`TFLite_Detection_PostProcess`)
 
@@ -114,9 +149,10 @@ $PYTHON $SCRIPT /tmp/coreai_models_other/mobilebert_int8_384_nnapi.tflite $OUT/m
 
 ## Staging Models on iOS
 
-Copy each `.aimodel` bundle into `Documents/coreai/` inside the app's data container (replace `<DEVICE_UDID>` and `<BUNDLE_ID>` as needed):
+First build and install the iOS app (see [`../README.md`](../README.md#build--layout)) so the app data container for `<BUNDLE_ID>` exists on the device. Then copy each `.aimodel` bundle from `$OUT` into `Documents/coreai/` inside the container (replace `<DEVICE_UDID>` and `<BUNDLE_ID>` as needed):
 
 ```shell
+OUT=/tmp/coreai_models
 for model in \
   mobilenetv4_tflite_w8a8.aimodel \
   mobilenetv4_tflite_w8a8_b16.aimodel \
@@ -128,8 +164,8 @@ for model in \
     --device <DEVICE_UDID> \
     --domain-type appDataContainer \
     --domain-identifier <BUNDLE_ID> \
-    --source /tmp/coreai_native/$model \
-    --destination Documents/coreai/$model
+    --source "$OUT/$model" \
+    --destination "Documents/coreai/$model"
 done
 ```
 
@@ -139,30 +175,138 @@ On iOS 27.3 (observed on both iPhone 17 Pro and iPhone 18 Pro), CoreAI's `.neura
 
 ## macOS CLI Verification
 
-Build the backend library and run any benchmark through `//flutter/cpp/binary:main`:
+### 1. Build the CLI Runner and Backend Library
+
+On macOS with Xcode 26+/27.3, pass the host C++17 and `-Wno-invalid-specialization` flags (`.bazelrc` sets these only under `build:ios`):
 
 ```shell
-bazel build -c opt //mobile_back_apple_coreai/cpp/backend_coreai:libcoreaibackend.so
-
-# Example: MobileBERT AccuracyOnly on squad_eval_mini.tfrecord
-bazel-bin/flutter/cpp/binary/main external natural_language_processing \
-  --model_file=/tmp/coreai_native/mobilebert_w8a8.aimodel \
-  --lib_path=bazel-bin/mobile_back_apple_coreai/cpp/backend_coreai/libcoreaibackend.so \
-  --input_file=flutter/assets/datasets/squad_eval_mini.tfrecord \
-  --groundtruth_file=flutter/assets/datasets/squad_groundtruth.tfrecord \
-  --scenario=SingleStream --mode=AccuracyOnly \
-  --min_query_count=10 --min_duration_ms=0 \
-  --output_dir=/tmp/coreai_nlp_out
-
-# Example: Offline MobileNetV4 (batch_size=16) PerformanceOnly
-bazel-bin/flutter/cpp/binary/main external image_classification_offline_v2 \
-  --model_file=/tmp/coreai_native/mobilenetv4_tflite_w8a8_b16.aimodel \
-  --lib_path=bazel-bin/mobile_back_apple_coreai/cpp/backend_coreai/libcoreaibackend.so \
-  --images_directory=/tmp/coreai_datasets/imagenet_tiny \
-  --groundtruth_file=flutter/assets/datasets/imagenet_tiny_val.txt \
-  --offset=0 --scenario=Offline --batch_size=16 --mode=PerformanceOnly \
-  --min_query_count=8192 --min_duration_ms=3000 \
-  --output_dir=/tmp/coreai_offline_test
+bazel build -c opt \
+  --host_cxxopt=-std=c++17 \
+  --cxxopt=-Wno-invalid-specialization \
+  --host_cxxopt=-Wno-invalid-specialization \
+  //flutter/cpp/binary:main \
+  //mobile_back_apple_coreai/cpp/backend_coreai:libcoreaibackend.so
 ```
 
-*(Note: First-run ANE compilation is cached by CoreAI under `~/Library/Caches/coreai-cache/`; MobileBERT takes ~2.5 min cold and loads in ~0.12s warm.)*
+### 2. Download Verification Datasets
+
+Fetch the official MLCommons datasets referenced in [`flutter/assets/tasks.pbtxt`](../../flutter/assets/tasks.pbtxt):
+
+```shell
+DATA=/tmp/coreai_datasets
+mkdir -p "$DATA"
+
+# ImageNet tiny (image_classification_v2 / image_classification_offline_v2)
+curl -L -o "$DATA/imagenet_tiny.zip" \
+  "https://mobile.mlcommons-storage.org/app-resources/datasets/v5_0/imagenet_tiny.zip"
+curl -L -o "$DATA/imagenet_tiny_val.txt" \
+  "https://mobile.mlcommons-storage.org/app-resources/datasets/v5_0/imagenet_tiny_val.txt"
+unzip -q -o "$DATA/imagenet_tiny.zip" -d "$DATA/imagenet_tiny"
+
+# COCO tiny (object_detection)
+curl -L -o "$DATA/coco-test.zip" \
+  "https://mobile.mlcommons-storage.org/app-resources/datasets/v3_0/coco-test.zip"
+curl -L -o "$DATA/coco_val_tiny.pbtxt" \
+  "https://mobile.mlcommons-storage.org/app-resources/datasets/v1_0/coco_val_tiny.pbtxt"
+unzip -q -o "$DATA/coco-test.zip" -d "$DATA/coco_tiny"
+
+# ADE20K tiny (image_segmentation_v2)
+curl -L -o "$DATA/ade20k_tiny.zip" \
+  "https://mobile.mlcommons-storage.org/app-resources/datasets/v3_1/ade20k_tiny.zip"
+curl -L -o "$DATA/ade20k_tiny_annotations.zip" \
+  "https://mobile.mlcommons-storage.org/app-resources/datasets/v3_1/ade20k_tiny_annotations.zip"
+unzip -q -o "$DATA/ade20k_tiny.zip" -d "$DATA/ade20k_tiny_images"
+unzip -q -o "$DATA/ade20k_tiny_annotations.zip" -d "$DATA/ade20k_tiny_annotations"
+
+# SNUSR tiny (super_resolution)
+curl -L -o "$DATA/snusr_lr_png_tiny.zip" \
+  "https://mobile.mlcommons-storage.org/app-resources/datasets/v3_1/snusr_lr_png_tiny.zip"
+curl -L -o "$DATA/snusr_hr_png_tiny.zip" \
+  "https://mobile.mlcommons-storage.org/app-resources/datasets/v3_1/snusr_hr_png_tiny.zip"
+unzip -q -o "$DATA/snusr_lr_png_tiny.zip" -d "$DATA/snusr_lr_tiny"
+unzip -q -o "$DATA/snusr_hr_png_tiny.zip" -d "$DATA/snusr_hr_tiny"
+
+# SQuAD 1.1 mini/tiny (natural_language_processing)
+curl -L -o "$DATA/squad_eval_mini.tfrecord" \
+  "https://mobile.mlcommons-storage.org/app-resources/datasets/v1_0/squad_eval_mini.tfrecord"
+curl -L -o "$DATA/squad_eval_tiny.tfrecord" \
+  "https://mobile.mlcommons-storage.org/app-resources/datasets/v1_0/squad_eval_tiny.tfrecord"
+curl -L -o "$DATA/squad_groundtruth.tfrecord" \
+  "https://mobile.mlcommons-storage.org/app-resources/datasets/v1_0/squad_groundtruth.tfrecord"
+```
+
+### 3. Run Benchmarks
+
+`//flutter/cpp/binary:main` exits with `LOG(FATAL)` if `--output_dir` does not already exist, so create it with `mkdir -p` first. Note also that `main` has no `--delegate` flag and uses `delegate_selected` from [`coreai_settings.pbtxt`](../cpp/backend_coreai/coreai_settings.pbtxt); to test `image_segmentation_v2` or `super_resolution` on macOS ANE instead of the default `GPU`, temporarily set `delegate_selected: "ANE"` and rebuild `libcoreaibackend.so`.
+
+```shell
+OUT=/tmp/coreai_models
+DATA=/tmp/coreai_datasets
+CLI=bazel-bin/flutter/cpp/binary/main
+LIB=bazel-bin/mobile_back_apple_coreai/cpp/backend_coreai/libcoreaibackend.so
+RES=/tmp/coreai_cli_out
+mkdir -p "$RES"
+
+# 1. Image Classification v2 (ANE, SingleStream, AccuracyOnly)
+"$CLI" external image_classification_v2 \
+  --model_file="$OUT/mobilenetv4_tflite_w8a8.aimodel" \
+  --lib_path="$LIB" \
+  --images_directory="$DATA/imagenet_tiny" \
+  --groundtruth_file="$DATA/imagenet_tiny_val.txt" \
+  --offset=0 --scenario=SingleStream --mode=AccuracyOnly \
+  --min_query_count=100 --min_duration_ms=0 \
+  --output_dir="$RES"
+
+# 2. Image Classification Offline v2 (ANE, batch_size=16, PerformanceOnly)
+"$CLI" external image_classification_offline_v2 \
+  --model_file="$OUT/mobilenetv4_tflite_w8a8_b16.aimodel" \
+  --lib_path="$LIB" \
+  --images_directory="$DATA/imagenet_tiny" \
+  --groundtruth_file="$DATA/imagenet_tiny_val.txt" \
+  --offset=0 --scenario=Offline --batch_size=16 --mode=PerformanceOnly \
+  --min_query_count=8192 --min_duration_ms=3000 \
+  --output_dir="$RES"
+
+# 3. Object Detection (ANE, AccuracyOnly on coco-test)
+"$CLI" external object_detection \
+  --model_file="$OUT/mobiledet_w8a8.aimodel" \
+  --lib_path="$LIB" \
+  --images_directory="$DATA/coco_tiny" \
+  --groundtruth_file="$DATA/coco_val_tiny.pbtxt" \
+  --offset=1 --num_classes=91 --scenario=SingleStream --mode=AccuracyOnly \
+  --min_query_count=10 --min_duration_ms=0 \
+  --output_dir="$RES"
+
+# 4. Image Segmentation v2 (GPU default, AccuracyOnly on ade20k_tiny)
+"$CLI" external image_segmentation_v2 \
+  --model_file="$OUT/mosaic_w8a8.aimodel" \
+  --lib_path="$LIB" \
+  --images_directory="$DATA/ade20k_tiny_images" \
+  --ground_truth_directory="$DATA/ade20k_tiny_annotations" \
+  --num_class=31 --image_width=512 --image_height=512 \
+  --scenario=SingleStream --mode=AccuracyOnly \
+  --min_query_count=30 --min_duration_ms=0 \
+  --output_dir="$RES"
+
+# 5. Super Resolution (GPU default, AccuracyOnly on snusr_tiny)
+"$CLI" external super_resolution \
+  --model_file="$OUT/edsr_w8a8.aimodel" \
+  --lib_path="$LIB" \
+  --images_directory="$DATA/snusr_lr_tiny" \
+  --ground_truth_directory="$DATA/snusr_hr_tiny" \
+  --scenario=SingleStream --mode=AccuracyOnly \
+  --min_query_count=2 --min_duration_ms=0 \
+  --output_dir="$RES"
+
+# 6. Natural Language Processing (ANE, AccuracyOnly on squad_eval_mini.tfrecord)
+"$CLI" external natural_language_processing \
+  --model_file="$OUT/mobilebert_w8a8.aimodel" \
+  --lib_path="$LIB" \
+  --input_file="$DATA/squad_eval_mini.tfrecord" \
+  --groundtruth_file="$DATA/squad_groundtruth.tfrecord" \
+  --scenario=SingleStream --mode=AccuracyOnly \
+  --min_query_count=10 --min_duration_ms=0 \
+  --output_dir="$RES"
+```
+
+*(Note: Verify the extracted subdirectory layout inside `$DATA/*` if a zip archive contains a nested folder, and adjust `--images_directory` / `--ground_truth_directory` accordingly. First-run ANE compilation is cached by CoreAI under `~/Library/Caches/coreai-cache/`; MobileBERT takes ~2.5 min cold and loads in ~0.12s warm.)*

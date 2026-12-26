@@ -548,5 +548,99 @@ class TestLayoutPropagation(unittest.TestCase):
         self.assertIn([0, 2, 3, 1], transposes)
 
 
+class TestQuantAxis(unittest.TestCase):
+    def test_pick_quant_axis_selects_non_unit_axis(self):
+        def _val(shape):
+            v = _DummyValue("v")
+            v.type = types.SimpleNamespace(shape=shape)
+            return v
+
+        self.assertEqual(tc._pick_quant_axis(_val((1, 32, 64, 64))), (1, 32))
+        self.assertEqual(tc._pick_quant_axis(_val((16, 64, 12, 12))), (1, 64))
+        self.assertEqual(
+            tc._pick_quant_axis(_val((1, 1080, 1920, 3)), prefer_last=True),
+            (3, 3),
+        )
+        self.assertEqual(tc._pick_quant_axis(_val((1, 1000))), (1, 1000))
+        self.assertEqual(tc._pick_quant_axis(_val((1, 384, 512))), (2, 512))
+        self.assertEqual(tc._pick_quant_axis(_val((1, 1))), (0, 1))
+        self.assertEqual(tc._pick_quant_axis(_DummyValue("no_type")), (0, 1))
+
+    def test_emit_sym_qdq_uses_channel_axis_for_4d_nchw(self):
+        val = _DummyValue("act")
+        val.type = types.SimpleNamespace(shape=(1, 16, 8, 8))
+        qinfo = {
+            "scales": np.array([0.05], dtype=np.float32),
+            "zps": np.array([0], dtype=np.int64),
+            "qdim": 0,
+            "ttype": tc.tflite.TensorType.INT8,
+        }
+        calls = []
+
+        def _rec(name):
+            def _fn(*args):
+                calls.append((name, args))
+                return _DummyValue(name, *args)
+
+            return _fn
+
+        with (
+            patch.object(tc.ca, "quantize", side_effect=_rec("quantize")),
+            patch.object(tc.ca, "dequantize", side_effect=_rec("dequantize")),
+        ):
+            tc._emit_sym_qdq(val, qinfo)
+
+        self.assertEqual(len(calls), 2)
+        for name, (_, scales, zp_s, zp_f, axis) in calls:
+            self.assertEqual(axis, 1, f"{name} should use channel axis 1")
+            self.assertEqual(scales.shape, (16,))
+            self.assertEqual(zp_s.shape, (16,))
+            self.assertEqual(zp_f.shape, (16,))
+
+    def test_quantize_output_uses_last_non_unit_axis(self):
+        calls = []
+
+        def _rec_quant(*args):
+            calls.append(args)
+            return _DummyValue("quantize", *args)
+
+        qinfo_u8 = {
+            "scales": np.array([0.1], dtype=np.float32),
+            "zps": np.array([128], dtype=np.int64),
+            "qdim": 0,
+            "ttype": tc.tflite.TensorType.UINT8,
+        }
+        qinfo_i8 = {
+            "scales": np.array([0.1], dtype=np.float32),
+            "zps": np.array([-12], dtype=np.int64),
+            "qdim": 0,
+            "ttype": tc.tflite.TensorType.INT8,
+        }
+
+        val_nhwc = _DummyValue("out_nhwc")
+        val_nhwc.type = types.SimpleNamespace(shape=(1, 1080, 1920, 3))
+        val_2d = _DummyValue("out_2d")
+        val_2d.type = types.SimpleNamespace(shape=(1, 1000))
+
+        with patch.object(tc.ca, "quantize", side_effect=_rec_quant):
+            tc._quantize_output(val_nhwc, qinfo_u8, tc.tflite.TensorType.UINT8)
+            tc._quantize_output(val_2d, qinfo_i8, tc.tflite.TensorType.INT8)
+
+        self.assertEqual(len(calls), 2)
+        _, s_nhwc, z_nhwc, zf_nhwc, ax_nhwc = calls[0]
+        self.assertEqual(ax_nhwc, 3)
+        self.assertEqual(s_nhwc.shape, (3,))
+        self.assertEqual(z_nhwc.shape, (3,))
+        self.assertEqual(z_nhwc.dtype, np.uint8)
+        self.assertEqual(zf_nhwc.shape, (3,))
+
+        _, s_2d, z_2d, zf_2d, ax_2d = calls[1]
+        self.assertEqual(ax_2d, 1)
+        self.assertEqual(s_2d.shape, (1000,))
+        self.assertEqual(z_2d.shape, (1000,))
+        self.assertEqual(z_2d.dtype, np.int8)
+        self.assertEqual(zf_2d.shape, (1000,))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -127,15 +127,32 @@ def _clamp_to_quant_range(val_fp16: ca.func.Value, qinfo: dict | None) -> ca.fun
     return ca.broadcasting_minimum(ca.broadcasting_maximum(val_fp16, lo), hi)
 
 
+def _pick_quant_axis(
+    val: ca.func.Value, prefer_last: bool = False
+) -> tuple[int, int]:
+    val_type = getattr(val, "type", None)
+    shape = getattr(val_type, "shape", None)
+    if not shape:
+        return 0, 1
+    dims = [int(d) for d in shape]
+    if not prefer_last and len(dims) == 4 and dims[1] > 1:
+        return 1, dims[1]
+    for ax in range(len(dims) - 1, -1, -1):
+        if dims[ax] > 1:
+            return ax, dims[ax]
+    return 0, dims[0]
+
+
 def _emit_sym_qdq(val_fp16: ca.func.Value, qinfo: dict | None) -> ca.func.Value:
     if qinfo is None:
         return val_fp16
     val_fp16 = _clamp_to_quant_range(val_fp16, qinfo)
-    sym_s = np.array([_symmetric_scale(qinfo)], dtype=np.float16)
-    zp_i8 = np.array([0], dtype=np.int8)
-    zp_f16 = np.array([0.0], dtype=np.float16)
-    q = ca.quantize(val_fp16, sym_s, zp_i8, zp_f16, 0)
-    return ca.dequantize(q, sym_s, zp_i8, zp_f16, 0)
+    ax, dim = _pick_quant_axis(val_fp16, prefer_last=False)
+    sym_s = np.full((dim,), _symmetric_scale(qinfo), dtype=np.float16)
+    zp_i8 = np.zeros((dim,), dtype=np.int8)
+    zp_f16 = np.zeros((dim,), dtype=np.float16)
+    q = ca.quantize(val_fp16, sym_s, zp_i8, zp_f16, ax)
+    return ca.dequantize(q, sym_s, zp_i8, zp_f16, ax)
 
 
 def _dequantize_input(val: ca.func.Value, qinfo: dict | None, ttype: int) -> ca.func.Value:
@@ -161,14 +178,15 @@ def _quantize_output(val: ca.func.Value, qinfo: dict | None, ttype: int) -> ca.f
         return ca.cast(val, ca.int32)
     if qinfo is None:
         return ca.cast(val, _CA_DTYPE[ttype])
-    scales = np.array([float(qinfo["scales"][0])], dtype=np.float16)
+    ax, dim = _pick_quant_axis(val, prefer_last=True)
+    scales = np.full((dim,), float(qinfo["scales"][0]), dtype=np.float16)
     zp_val = int(qinfo["zps"][0])
     if ttype == tflite.TensorType.UINT8:
-        zp_stor = np.array([zp_val], dtype=np.uint8)
+        zp_stor = np.full((dim,), zp_val, dtype=np.uint8)
     else:
-        zp_stor = np.array([zp_val], dtype=np.int8)
-    zp_f16 = np.array([0.0], dtype=np.float16)
-    return ca.quantize(val, scales, zp_stor, zp_f16, 0)
+        zp_stor = np.full((dim,), zp_val, dtype=np.int8)
+    zp_f16 = np.zeros((dim,), dtype=np.float16)
+    return ca.quantize(val, scales, zp_stor, zp_f16, ax)
 
 
 def _dequantize_weights_oihw(
