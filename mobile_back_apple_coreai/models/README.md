@@ -32,15 +32,15 @@ Download the 5 official MLCommons reference `.tflite` models (checksums from [`t
 SRC=/tmp/coreai_tflite
 mkdir -p "$SRC"
 
-curl -L -o "$SRC/MobileNetV4-Conv-Large-int8-ptq.tflite" \
+curl -fL -o "$SRC/MobileNetV4-Conv-Large-int8-ptq.tflite" \
   "https://mobile.mlcommons-storage.org/app-resources/models/v4_0/tflite/MobileNetV4-Conv-Large-int8-ptq.tflite"
-curl -L -o "$SRC/mobiledet_qat.tflite" \
+curl -fL -o "$SRC/mobiledet_qat.tflite" \
   "https://mobile.mlcommons-storage.org/app-resources/models/v1_0/mobiledet_qat.tflite"
-curl -L -o "$SRC/mobile_segmenter_r4_quant_argmax_uint8.tflite" \
+curl -fL -o "$SRC/mobile_segmenter_r4_quant_argmax_uint8.tflite" \
   "https://mobile.mlcommons-storage.org/app-resources/models/v2_0/mobile_segmenter_r4_quant_argmax_uint8.tflite"
-curl -L -o "$SRC/edsr_f32b5_full_qint8.tflite" \
+curl -fL -o "$SRC/edsr_f32b5_full_qint8.tflite" \
   "https://mobile.mlcommons-storage.org/app-resources/models/v3_0/edsr_f32b5_full_qint8.tflite"
-curl -L -o "$SRC/mobilebert_int8_384_nnapi.tflite" \
+curl -fL -o "$SRC/mobilebert_int8_384_nnapi.tflite" \
   "https://mobile.mlcommons-storage.org/app-resources/models/v0_7/mobilebert_int8_384_nnapi.tflite"
 
 # Expected MD5 checksums:
@@ -49,7 +49,7 @@ curl -L -o "$SRC/mobilebert_int8_384_nnapi.tflite" \
 # b7a7620b8b818d64305b51ab796bfb1d  mobile_segmenter_r4_quant_argmax_uint8.tflite
 # 18ce6df0e4603f4b4ee5d04193708d9c  edsr_f32b5_full_qint8.tflite
 # 3944a2dee04a5f8a5fd016ac34c4d390  mobilebert_int8_384_nnapi.tflite
-md5 "$SRC"/*.tflite
+md5 -r "$SRC"/*.tflite
 ```
 
 ## CLI Usage
@@ -69,7 +69,7 @@ python3 mobile_back_apple_coreai/models/tflite_to_coreai.py \
 | `image_classification_v2` | `MobileNetV4-Conv-Large-int8-ptq.tflite` | `mobilenetv4_tflite_w8a8.aimodel` | `data-format: NCHW`, default `ANE` |
 | `image_classification_offline_v2` | `MobileNetV4-Conv-Large-int8-ptq.tflite` | `mobilenetv4_tflite_w8a8_b16.aimodel` | `data-format: NCHW`, `batch_size: 16`, default `ANE` |
 | `object_detection` | `mobiledet_qat.tflite` | `mobiledet_w8a8.aimodel` | `data-format: NCHW`, default `ANE` |
-| `image_segmentation_v2` | `mobile_segmenter_r4_quant_argmax_uint8.tflite` | `mosaic_w8a8.aimodel` | `data-format: NCHW`, default `GPU`* |
+| `image_segmentation_v2` | `mobile_segmenter_r4_quant_argmax_uint8.tflite` | `mosaic_w8a8.aimodel` | `data-format: NCHW`, default `GPU`*; W8A16 (`--no-symmetric`, filename kept for `coreai_settings.pbtxt`) |
 | `super_resolution` | `edsr_f32b5_full_qint8.tflite` | `edsr_w8a8.aimodel` | `data-format: NCHW`, default `GPU`* |
 | `natural_language_processing` | `mobilebert_int8_384_nnapi.tflite` | `mobilebert_w8a8.aimodel` | default `ANE` |
 
@@ -93,7 +93,7 @@ mkdir -p "$OUT"
 # 3. Object Detection (MobileDet + in-CoreAI fp16 Fast NMS)
 "$PYTHON" "$SCRIPT" "$SRC/mobiledet_qat.tflite" "$OUT/mobiledet_w8a8.aimodel"
 
-# 4. Image Segmentation v2 (MOSAIC; W8A16 --no-symmetric for GPU accuracy & speed)
+# 4. Image Segmentation v2 (MOSAIC; W8A16 --no-symmetric, filename kept to match coreai_settings.pbtxt)
 "$PYTHON" "$SCRIPT" "$SRC/mobile_segmenter_r4_quant_argmax_uint8.tflite" "$OUT/mosaic_w8a8.aimodel" --no-symmetric
 
 # 5. Super Resolution (EDSR)
@@ -197,41 +197,41 @@ DATA=/tmp/coreai_datasets
 mkdir -p "$DATA"
 
 # ImageNet tiny (image_classification_v2 / image_classification_offline_v2)
-curl -L -o "$DATA/imagenet_tiny.zip" \
+curl -fL -o "$DATA/imagenet_tiny.zip" \
   "https://mobile.mlcommons-storage.org/app-resources/datasets/v5_0/imagenet_tiny.zip"
-curl -L -o "$DATA/imagenet_tiny_val.txt" \
+curl -fL -o "$DATA/imagenet_tiny_val.txt" \
   "https://mobile.mlcommons-storage.org/app-resources/datasets/v5_0/imagenet_tiny_val.txt"
 unzip -q -o "$DATA/imagenet_tiny.zip" -d "$DATA/imagenet_tiny"
 
 # COCO tiny (object_detection)
-curl -L -o "$DATA/coco-test.zip" \
+curl -fL -o "$DATA/coco-test.zip" \
   "https://mobile.mlcommons-storage.org/app-resources/datasets/v3_0/coco-test.zip"
-curl -L -o "$DATA/coco_val_tiny.pbtxt" \
+curl -fL -o "$DATA/coco_val_tiny.pbtxt" \
   "https://mobile.mlcommons-storage.org/app-resources/datasets/v1_0/coco_val_tiny.pbtxt"
 unzip -q -o "$DATA/coco-test.zip" -d "$DATA/coco_tiny"
 
 # ADE20K tiny (image_segmentation_v2)
-curl -L -o "$DATA/ade20k_tiny.zip" \
+curl -fL -o "$DATA/ade20k_tiny.zip" \
   "https://mobile.mlcommons-storage.org/app-resources/datasets/v3_1/ade20k_tiny.zip"
-curl -L -o "$DATA/ade20k_tiny_annotations.zip" \
+curl -fL -o "$DATA/ade20k_tiny_annotations.zip" \
   "https://mobile.mlcommons-storage.org/app-resources/datasets/v3_1/ade20k_tiny_annotations.zip"
 unzip -q -o "$DATA/ade20k_tiny.zip" -d "$DATA/ade20k_tiny_images"
 unzip -q -o "$DATA/ade20k_tiny_annotations.zip" -d "$DATA/ade20k_tiny_annotations"
 
 # SNUSR tiny (super_resolution)
-curl -L -o "$DATA/snusr_lr_png_tiny.zip" \
+curl -fL -o "$DATA/snusr_lr_png_tiny.zip" \
   "https://mobile.mlcommons-storage.org/app-resources/datasets/v3_1/snusr_lr_png_tiny.zip"
-curl -L -o "$DATA/snusr_hr_png_tiny.zip" \
+curl -fL -o "$DATA/snusr_hr_png_tiny.zip" \
   "https://mobile.mlcommons-storage.org/app-resources/datasets/v3_1/snusr_hr_png_tiny.zip"
 unzip -q -o "$DATA/snusr_lr_png_tiny.zip" -d "$DATA/snusr_lr_tiny"
 unzip -q -o "$DATA/snusr_hr_png_tiny.zip" -d "$DATA/snusr_hr_tiny"
 
 # SQuAD 1.1 mini/tiny (natural_language_processing)
-curl -L -o "$DATA/squad_eval_mini.tfrecord" \
+curl -fL -o "$DATA/squad_eval_mini.tfrecord" \
   "https://mobile.mlcommons-storage.org/app-resources/datasets/v1_0/squad_eval_mini.tfrecord"
-curl -L -o "$DATA/squad_eval_tiny.tfrecord" \
+curl -fL -o "$DATA/squad_eval_tiny.tfrecord" \
   "https://mobile.mlcommons-storage.org/app-resources/datasets/v1_0/squad_eval_tiny.tfrecord"
-curl -L -o "$DATA/squad_groundtruth.tfrecord" \
+curl -fL -o "$DATA/squad_groundtruth.tfrecord" \
   "https://mobile.mlcommons-storage.org/app-resources/datasets/v1_0/squad_groundtruth.tfrecord"
 ```
 
@@ -298,14 +298,16 @@ mkdir -p "$RES"
   --min_query_count=2 --min_duration_ms=0 \
   --output_dir="$RES"
 
-# 6. Natural Language Processing (ANE, AccuracyOnly on squad_eval_mini.tfrecord)
+# 6. Natural Language Processing (ANE, AccuracyOnly on full squad_eval_mini.tfrecord -> ~93.78 F1;
+# swap in squad_eval_tiny.tfrecord for the 10-sample 100.00 F1 smoke test; LoadGen AccuracyOnly
+# evaluates every sample in the file regardless of --min_query_count)
 "$CLI" external natural_language_processing \
   --model_file="$OUT/mobilebert_w8a8.aimodel" \
   --lib_path="$LIB" \
   --input_file="$DATA/squad_eval_mini.tfrecord" \
   --groundtruth_file="$DATA/squad_groundtruth.tfrecord" \
   --scenario=SingleStream --mode=AccuracyOnly \
-  --min_query_count=10 --min_duration_ms=0 \
+  --min_duration_ms=0 \
   --output_dir="$RES"
 ```
 

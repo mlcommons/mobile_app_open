@@ -21,7 +21,7 @@ Measured on **Apple M6** (`macOS 27.3`, Build `26C62`) using the MLPerf Mobile C
 
 ### iPhone 17 Pro (`iOS 27.3.1`, Release) Results
 
-Measured on **iPhone 17 Pro** (`iPhone18,1`, Apple A19, `iOS 27.3.1` Build `24C101`) using Release mode (`WITH_APPLE=1 WITH_COREAI=1 WITH_TFLITE=1`, `libcoreaibackend`, tiny accuracy datasets, all runs `VALID`):
+Measured on **iPhone 17 Pro** (`iPhone18,1`, Apple A19 Pro, `iOS 27.3.1` Build `24C101`) using Release mode (`WITH_APPLE=1 WITH_COREAI=1 WITH_TFLITE=1`, `libcoreaibackend`, tiny accuracy datasets, all runs `VALID`):
 
 | Benchmark | CoreAI Model | Accel | Throughput | Mean / p90 Latency | Accuracy (dataset, samples) |
 | :--- | :--- | :---: | :---: | :---: | :---: |
@@ -88,12 +88,21 @@ bazel build -c opt \
   //mobile_back_apple_coreai/cpp/backend_coreai:libcoreaibackend.so
 
 # Build and install iOS app (with Core ML + CoreAI + TFLite)
-WITH_APPLE=1 WITH_COREAI=1 WITH_TFLITE=1 make flutter/ios/libs flutter/build-info
+# Note: Flutter 3.44+ enables Swift Package Manager by default, which breaks
+# CocoaPods-integrated builds; disable it first and set your Apple Development
+# Team and Bundle ID in Xcode (flutter/ios/Runner.xcodeproj).
+flutter config --no-enable-swift-package-manager
+WITH_APPLE=1 WITH_COREAI=1 WITH_TFLITE=1 make flutter/prepare flutter/ios/libs
 (cd flutter && flutter build ios --release --no-pub)
 xcrun devicectl device install app --device <DEVICE_UDID> flutter/build/ios/iphoneos/Runner.app
 # Then stage .aimodel bundles into Documents/coreai/ per models/README.md
 
-# Run unit tests
-bazel test --host_cxxopt=-std=c++17 //mobile_back_apple_coreai/cpp/backend_coreai:coreai_backend_test
+# Run unit tests (reuse the build flags above to avoid Bazel cache invalidation)
+bazel test \
+  --host_cxxopt=-std=c++17 \
+  --cxxopt=-Wno-invalid-specialization \
+  --host_cxxopt=-Wno-invalid-specialization \
+  //mobile_back_apple_coreai/cpp/backend_coreai:coreai_backend_test
+# Only requires pytest + numpy (stubs coreai/tflite/flatbuffers when absent)
 pytest mobile_back_apple_coreai/models/test_tflite_to_coreai.py
 ```
