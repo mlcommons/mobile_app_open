@@ -120,6 +120,18 @@ def _install_stubs():
         "interpolate",
         "argmax",
         "softmax",
+        "exp",
+        "slice_",
+        "reduce_max",
+        "argsort",
+        "gather_along_axis",
+        "gather_nd",
+        "broadcasting_divide",
+        "broadcasting_equal",
+        "broadcasting_greater",
+        "broadcasting_and",
+        "broadcasting_where",
+        "reduce_sum",
     ):
         setattr(authoring, fn, lambda *a, _fn=fn, **kw: _DummyValue(_fn, *a, **kw))
 
@@ -153,6 +165,7 @@ def _install_stubs():
         RESIZE_BILINEAR=9,
         SPLIT=10,
         SOFTMAX=11,
+        CUSTOM=12,
     )
     tflite_mod.ActivationFunctionType = types.SimpleNamespace(NONE=0, RELU=1, RELU6=3)
     tflite_mod.Padding = types.SimpleNamespace(SAME=0, VALID=1)
@@ -298,6 +311,9 @@ class _FakeOp:
     def BuiltinOptions(self):
         return types.SimpleNamespace(Bytes=self._options, Pos=0)
 
+    def CustomOptionsAsNumpy(self):
+        return np.frombuffer(b"{}", dtype=np.uint8)
+
 
 class _FakeSubGraph:
     def __init__(self, tensors, ops, inputs, outputs):
@@ -332,10 +348,16 @@ class _FakeSubGraph:
 
 
 class _FakeModel:
-    def __init__(self, opcode_ids, tensors, ops, inputs, outputs):
+    def __init__(self, opcode_ids, tensors, ops, inputs, outputs, custom_codes=None):
+        codes = custom_codes or [None] * len(opcode_ids)
         self._opcodes = [
-            types.SimpleNamespace(BuiltinCode=lambda _c=c: _c, CustomCode=lambda: None)
-            for c in opcode_ids
+            types.SimpleNamespace(
+                BuiltinCode=lambda _c=c: _c,
+                CustomCode=lambda _cc=cc: (
+                    _cc.encode("utf-8") if isinstance(_cc, str) else _cc
+                ),
+            )
+            for c, cc in zip(opcode_ids, codes)
         ]
         self._sg = _FakeSubGraph(tensors, ops, inputs, outputs)
         self._bufs = [_FakeBuf(t._buf_arr) for t in tensors]
@@ -353,7 +375,7 @@ class _FakeModel:
         return self._bufs[i]
 
 
-def _run_mock_convert(model):
+def _run_mock_convert(model, in_graph_nms=False, capture_outputs=None):
     """Run convert_tflite_to_coreai on a fake model while recording emitted ca.* calls."""
     recorded = []
     ca = tc.ca
@@ -378,6 +400,18 @@ def _run_mock_convert(model):
         "interpolate",
         "argmax",
         "softmax",
+        "exp",
+        "slice_",
+        "reduce_max",
+        "argsort",
+        "gather_along_axis",
+        "gather_nd",
+        "broadcasting_divide",
+        "broadcasting_equal",
+        "broadcasting_greater",
+        "broadcasting_and",
+        "broadcasting_where",
+        "reduce_sum",
     ):
         saved[fn] = getattr(ca, fn)
 
@@ -399,6 +433,15 @@ def _run_mock_convert(model):
 
     ca.split = _rec_split
 
+    orig_set_outputs = _DummyGraphOp.set_outputs_spec_from_dict
+
+    def _capture_set_outputs(self, out_dict):
+        if capture_outputs is not None:
+            capture_outputs.update(out_dict)
+        return orig_set_outputs(self, out_dict)
+
+    _DummyGraphOp.set_outputs_spec_from_dict = _capture_set_outputs
+
     with tempfile.TemporaryDirectory() as tmp:
         in_path = Path(tmp) / "in.tflite"
         out_path = Path(tmp) / "out.aimodel"
@@ -406,9 +449,14 @@ def _run_mock_convert(model):
         with patch.object(tc.tflite.Model, "GetRootAsModel", return_value=model):
             try:
                 tc.convert_tflite_to_coreai(
-                    in_path, out_path, symmetric_w8a8=False, batch_size=1
+                    in_path,
+                    out_path,
+                    symmetric_w8a8=False,
+                    batch_size=1,
+                    in_graph_nms=in_graph_nms,
                 )
             finally:
+                _DummyGraphOp.set_outputs_spec_from_dict = orig_set_outputs
                 for fn, orig in saved.items():
                     setattr(ca, fn, orig)
     return recorded
@@ -640,6 +688,49 @@ class TestQuantAxis(unittest.TestCase):
         self.assertEqual(z_2d.shape, (1000,))
         self.assertEqual(z_2d.dtype, np.int8)
         self.assertEqual(zf_2d.shape, (1000,))
+
+
+class TestDetectionPostProcess(unittest.TestCase):
+    def _make_model(self):
+        BO = tc.tflite.BuiltinOperator
+        F32 = tc.tflite.TensorType.FLOAT32
+        anchors = np.zeros((4, 4), dtype=np.float32)
+        tensors = [
+            _FakeTensor(0, "boxes_raw", [1, 4, 4], F32),
+            _FakeTensor(1, "scores_raw", [1, 4, 3], F32),
+            _FakeTensor(2, "anchors", [4, 4], F32, anchors),
+            _FakeTensor(3, "out_boxes", [1, 10, 4], F32),
+            _FakeTensor(4, "out_classes", [1, 10], F32),
+            _FakeTensor(5, "out_scores", [1, 10], F32),
+            _FakeTensor(6, "out_count", [1], F32),
+        ]
+        ops = [_FakeOp(0, [0, 1, 2], [3, 4, 5, 6])]
+        return _FakeModel(
+            [BO.CUSTOM],
+            tensors,
+            ops,
+            [0, 1],
+            [3, 4, 5, 6],
+            custom_codes=["TFLite_Detection_PostProcess"],
+        )
+
+    def test_default_emits_three_outputs_without_argsort(self):
+        outputs = {}
+        recorded = _run_mock_convert(
+            self._make_model(), in_graph_nms=False, capture_outputs=outputs
+        )
+        self.assertEqual(list(outputs.keys()), ["output_0", "output_1", "output_2"])
+        self.assertNotIn("argsort", [name for name, _, _, _ in recorded])
+
+    def test_in_graph_nms_emits_four_outputs_with_argsort(self):
+        outputs = {}
+        recorded = _run_mock_convert(
+            self._make_model(), in_graph_nms=True, capture_outputs=outputs
+        )
+        self.assertEqual(
+            list(outputs.keys()), ["output_0", "output_1", "output_2", "output_3"]
+        )
+        self.assertIn("argsort", [name for name, _, _, _ in recorded])
 
 
 if __name__ == "__main__":

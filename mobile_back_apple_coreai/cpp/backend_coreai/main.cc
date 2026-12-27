@@ -15,6 +15,7 @@ limitations under the License.
 
 #import <Foundation/Foundation.h>
 
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -23,6 +24,7 @@ limitations under the License.
 #include "flutter/cpp/c/backend_c.h"
 #include "flutter/cpp/c/type.h"
 #include "flutter/cpp/utils.h"
+#include "mobile_back_apple_coreai/cpp/backend_coreai/coreai_nms.h"
 #include "mobile_back_apple_coreai/cpp/backend_coreai/coreai_settings.pbtxt.h"
 #include "mobile_back_apple_coreai/cpp/backend_coreai/coreai_transpose.h"
 
@@ -31,8 +33,17 @@ struct CoreAIBackendData {
   const char* vendor = "Apple";
   std::string accelerator;
   CoreAIExecutor* executor{nullptr};
+  int32_t batch_size = 1;
   bool expectNCHW = false;
   std::vector<uint8_t> transpose_scratch;
+  bool ssd_nms_enabled = false;
+  mlperf::mobile::coreai::SsdNmsConfig nms_cfg;
+  int nms_num_anchors = 0;
+  int nms_num_classes = 0;
+  std::vector<float> nms_boxes;
+  std::vector<float> nms_classes;
+  std::vector<float> nms_scores;
+  std::vector<float> nms_count;
 };
 
 static inline mlperf_data_t::Type CoreAIDataType2MLPerfDataType(int32_t code) {
@@ -98,7 +109,9 @@ mlperf_backend_ptr_t mlperf_backend_create(
   }
 
   CoreAIBackendData* backend_data = new CoreAIBackendData();
-  int32_t batch_size = configs ? configs->batch_size : 1;
+  int32_t batch_size =
+      (configs && configs->batch_size > 0) ? configs->batch_size : 1;
+  backend_data->batch_size = batch_size;
   std::string dataFormat = configs
                                ? mlperf::mobile::GetConfigValue(
                                      configs, "data-format", std::string(""))
@@ -126,6 +139,42 @@ mlperf_backend_ptr_t mlperf_backend_create(
   }
 
   backend_data->executor = executor;
+  if (configs) {
+    int max_det =
+        mlperf::mobile::GetConfigValue(configs, "ssd-nms-max-detections", 0);
+    if (max_det > 0 && [executor getOutputCount] == 3) {
+      int32_t t0 = [executor getOutputTypeAt:0];
+      int32_t t1 = [executor getOutputTypeAt:1];
+      int32_t t2 = [executor getOutputTypeAt:2];
+      int size0 = static_cast<int>([executor getOutputSizeAt:0]);
+      int size1 = static_cast<int>([executor getOutputSizeAt:1]);
+      int size2 = static_cast<int>([executor getOutputSizeAt:2]);
+      if (t0 == 0 && t1 == 0 && t2 == 0 && size2 > 0 && size0 == size2 * 4 &&
+          size1 > 0 && size1 % size2 == 0) {
+        std::string score_str = mlperf::mobile::GetConfigValue(
+            configs, "ssd-nms-score-threshold", std::string("0.3"));
+        std::string iou_str = mlperf::mobile::GetConfigValue(
+            configs, "ssd-nms-iou-threshold", std::string("0.6"));
+        backend_data->nms_cfg.max_detections = max_det;
+        backend_data->nms_cfg.score_threshold =
+            std::strtof(score_str.c_str(), nullptr);
+        backend_data->nms_cfg.iou_threshold =
+            std::strtof(iou_str.c_str(), nullptr);
+        backend_data->nms_num_anchors = size2;
+        backend_data->nms_num_classes = size1 / size2;
+        const size_t b = static_cast<size_t>(batch_size);
+        const size_t m = static_cast<size_t>(max_det);
+        backend_data->nms_boxes.assign(b * m * 4, 0.0f);
+        backend_data->nms_classes.assign(b * m, 0.0f);
+        backend_data->nms_scores.assign(b * m, 0.0f);
+        backend_data->nms_count.assign(b, 0.0f);
+        backend_data->ssd_nms_enabled = true;
+        LOG(INFO) << "CoreAI CPU SSD NMS enabled (anchors=" << size2
+                  << ", classes=" << backend_data->nms_num_classes
+                  << ", max_det=" << max_det << ")";
+      }
+    }
+  }
   NSString* accel = [executor getAccelerator];
   backend_data->accelerator = accel ? accel.UTF8String : "CoreAI";
   LOG(INFO) << "CoreAI Accelerator: " << backend_data->accelerator;
@@ -149,6 +198,28 @@ mlperf_status_t mlperf_backend_issue_query(mlperf_backend_ptr_t backend_ptr,
   (void)context;
   CoreAIBackendData* backend_data = (CoreAIBackendData*)backend_ptr;
   if (![backend_data->executor issueQueries]) return MLPERF_FAILURE;
+  if (backend_data->ssd_nms_enabled) {
+    const size_t m = static_cast<size_t>(backend_data->nms_cfg.max_detections);
+    for (int32_t b = 0; b < backend_data->batch_size; ++b) {
+      void* raw0 = nullptr;
+      void* raw1 = nullptr;
+      void* raw2 = nullptr;
+      if (![backend_data->executor getOutputData:&raw0 at:0 batchIndex:b] ||
+          ![backend_data->executor getOutputData:&raw1 at:1 batchIndex:b] ||
+          ![backend_data->executor getOutputData:&raw2 at:2 batchIndex:b]) {
+        return MLPERF_FAILURE;
+      }
+      const size_t bs = static_cast<size_t>(b);
+      mlperf::mobile::coreai::run_ssd_nms(
+          static_cast<const float*>(raw0), static_cast<const float*>(raw1),
+          static_cast<const float*>(raw2), backend_data->nms_num_anchors,
+          backend_data->nms_num_classes, backend_data->nms_cfg,
+          backend_data->nms_boxes.data() + bs * m * 4,
+          backend_data->nms_classes.data() + bs * m,
+          backend_data->nms_scores.data() + bs * m,
+          backend_data->nms_count.data() + bs);
+    }
+  }
   return MLPERF_SUCCESS;
 }
 
@@ -182,13 +253,35 @@ mlperf_status_t mlperf_backend_set_input(mlperf_backend_ptr_t backend_ptr,
 }
 
 int32_t mlperf_backend_get_output_count(mlperf_backend_ptr_t backend_ptr) {
-  return [((CoreAIBackendData*)backend_ptr)->executor getOutputCount];
+  CoreAIBackendData* backend_data = (CoreAIBackendData*)backend_ptr;
+  if (backend_data->ssd_nms_enabled) return 4;
+  return [backend_data->executor getOutputCount];
 }
 
 mlperf_data_t mlperf_backend_get_output_type(mlperf_backend_ptr_t backend_ptr,
                                              int32_t i) {
   mlperf_data_t data;
   CoreAIBackendData* backend_data = (CoreAIBackendData*)backend_ptr;
+  if (backend_data->ssd_nms_enabled) {
+    data.type = mlperf_data_t::Float32;
+    const int64_t m = backend_data->nms_cfg.max_detections;
+    switch (i) {
+      case 0:
+        data.size = m * 4;
+        break;
+      case 1:
+      case 2:
+        data.size = m;
+        break;
+      case 3:
+        data.size = 1;
+        break;
+      default:
+        data.size = 0;
+        break;
+    }
+    return data;
+  }
   data.type =
       CoreAIDataType2MLPerfDataType([backend_data->executor getOutputTypeAt:i]);
   data.size = [backend_data->executor getOutputSizeAt:i];
@@ -199,6 +292,28 @@ mlperf_status_t mlperf_backend_get_output(mlperf_backend_ptr_t backend_ptr,
                                           uint32_t batch_index, int32_t i,
                                           void** data) {
   CoreAIBackendData* backend_data = (CoreAIBackendData*)backend_ptr;
+  if (backend_data->ssd_nms_enabled) {
+    if (!data || static_cast<int32_t>(batch_index) >= backend_data->batch_size)
+      return MLPERF_FAILURE;
+    const size_t bs = static_cast<size_t>(batch_index);
+    const size_t m = static_cast<size_t>(backend_data->nms_cfg.max_detections);
+    switch (i) {
+      case 0:
+        *data = backend_data->nms_boxes.data() + bs * m * 4;
+        return MLPERF_SUCCESS;
+      case 1:
+        *data = backend_data->nms_classes.data() + bs * m;
+        return MLPERF_SUCCESS;
+      case 2:
+        *data = backend_data->nms_scores.data() + bs * m;
+        return MLPERF_SUCCESS;
+      case 3:
+        *data = backend_data->nms_count.data() + bs;
+        return MLPERF_SUCCESS;
+      default:
+        return MLPERF_FAILURE;
+    }
+  }
   if ([backend_data->executor getOutputData:data at:i batchIndex:batch_index])
     return MLPERF_SUCCESS;
   return MLPERF_FAILURE;

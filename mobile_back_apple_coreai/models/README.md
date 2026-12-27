@@ -56,11 +56,12 @@ md5 -r "$SRC"/*.tflite
 
 ```shell
 python3 mobile_back_apple_coreai/models/tflite_to_coreai.py \
-  <input.tflite> <output.aimodel> [--no-symmetric] [--batch-size N]
+  <input.tflite> <output.aimodel> [--no-symmetric] [--batch-size N] [--in-graph-nms]
 ```
 
 * `--no-symmetric`: Disable symmetric `int8` activation Q/DQ insertion (exports W8A16 instead of W8A8).
 * `--batch-size N`: Statically replace leading batch dim `1` with `N` on inputs and non-constant activation tensors (default: `1`).
+* `--in-graph-nms`: Keep the legacy 4-output in-graph `fp16` Fast NMS lowering for `TFLite_Detection_PostProcess` instead of the default 3-output pure-ANE box decode + C++ greedy per-class NMS.
 
 ## Benchmark Conversion Summary
 
@@ -126,7 +127,8 @@ mkdir -p "$OUT"
 
 ### 4. MobileDet (`TFLite_Detection_PostProcess`)
 
-* The TFLite custom post-process op is parsed with `flexbuffers` and lowered directly into the `.aimodel` graph as `fp16` box decoding plus a 1-pass vectorized Fast NMS (`k_top = min(32, num_anchors)`, `max_detections = 10`), avoiding CPU round-trips for box decoding/NMS.
+* The TFLite custom post-process op is parsed with `flexbuffers`. By default, `tflite_to_coreai.py` runs `fp16` box decoding, foreground score slicing, and per-anchor `max_scores` on ANE and emits 3 `Float32` outputs (`[A, 4]`, `[A, C]`, `[A]`). `libcoreaibackend` runs exact greedy per-class SSD NMS (`coreai_nms.h`, matching TFLite `use_regular_nms=True`, configured via `ssd-nms-*` in [`coreai_settings.pbtxt`](../cpp/backend_coreai/coreai_settings.pbtxt)) on CPU.
+* **Why not in-graph NMS:** CoreAI's `ANECCompileOffline` fails (`CompilationFailure`) on the legacy in-graph `argsort`/Fast NMS tail, forcing GPU fallback (`394.8 QPS` / `2.53 ms` on M4; `443.39 QPS` on iPhone 17 Pro). Moving NMS to C++ yields a single pure-ANE binary (`1,343.59 QPS` / `0.74 ms` med on M4; **`1,125.23 QPS` / `0.82 ms` mean, `0.89 ms` p90** on iPhone 17 Pro) with exact `0.9238` AP@0.5 parity against TFLite on `coco-test` (`0.3219 mAP` in `coco.cc`). Pass `--in-graph-nms` only if you need the legacy 4-output graph.
 
 ### 5. MobileBERT ANE Delegation (`Code=4097` Fix & Attention Fusion)
 

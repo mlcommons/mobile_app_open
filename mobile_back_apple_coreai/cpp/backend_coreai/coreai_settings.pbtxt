@@ -152,6 +152,18 @@ benchmark_setting {
     id: "data-format"
     value: "NCHW"
   }
+  custom_setting {
+    id: "ssd-nms-score-threshold"
+    value: "0.3"
+  }
+  custom_setting {
+    id: "ssd-nms-iou-threshold"
+    value: "0.6"
+  }
+  custom_setting {
+    id: "ssd-nms-max-detections"
+    value: "10"
+  }
   delegate_choice: {
     delegate_name: "ANE"
     accelerator_name: "ane"

@@ -19,6 +19,7 @@ limitations under the License.
 
 #include "flutter/cpp/c/backend_c.h"
 #include "gtest/gtest.h"
+#include "mobile_back_apple_coreai/cpp/backend_coreai/coreai_nms.h"
 #include "mobile_back_apple_coreai/cpp/backend_coreai/coreai_transpose.h"
 
 namespace mlperf::mobile::coreai {
@@ -155,6 +156,87 @@ TEST(CoreAIBackendCApiTest, CreateFailureDoesNotLeakBackendExistsFlag) {
   EXPECT_EQ(
       mlperf_backend_create("/nonexistent/model.aimodel", nullptr, nullptr),
       nullptr);
+}
+
+TEST(CoreAISsdNmsTest, ThresholdAndMaxScoresFastSkip) {
+  // 3 anchors, 2 classes. Anchor 1 has score 0.8 but max_scores[1] < 0.3 so
+  // fast-skip ignores it.
+  const float boxes[] = {
+      0.0f, 0.0f, 0.5f, 0.5f,  // anchor 0
+      0.1f, 0.1f, 0.6f, 0.6f,  // anchor 1
+      0.5f, 0.5f, 1.0f, 1.0f,  // anchor 2
+  };
+  const float scores[] = {
+      0.2f, 0.7f,  // anchor 0: class 1 = 0.7
+      0.8f, 0.1f,  // anchor 1: skipped by max_scores
+      0.4f, 0.2f,  // anchor 2: class 0 = 0.4
+  };
+  const float max_scores[] = {0.7f, 0.1f, 0.4f};
+
+  SsdNmsConfig cfg{0.3f, 0.6f, 4};
+  std::vector<float> out_boxes(16, -1.0f), out_classes(4, -1.0f),
+      out_scores(4, -1.0f);
+  float out_count = -1.0f;
+
+  run_ssd_nms(boxes, scores, max_scores, 3, 2, cfg, out_boxes.data(),
+              out_classes.data(), out_scores.data(), &out_count);
+
+  EXPECT_FLOAT_EQ(out_count, 2.0f);
+  EXPECT_FLOAT_EQ(out_classes[0], 1.0f);
+  EXPECT_FLOAT_EQ(out_scores[0], 0.7f);
+  EXPECT_FLOAT_EQ(out_classes[1], 0.0f);
+  EXPECT_FLOAT_EQ(out_scores[1], 0.4f);
+  // Zero-padded tail.
+  EXPECT_FLOAT_EQ(out_scores[2], 0.0f);
+  EXPECT_FLOAT_EQ(out_boxes[8], 0.0f);
+}
+
+TEST(CoreAISsdNmsTest, SuppressesSameClassOnlyAndCapsMaxDetections) {
+  // Anchors 0 and 1 overlap completely (IoU = 1.0). Anchor 2 overlaps
+  // slightly (IoU = 0.0) and has a lower score.
+  const float boxes[] = {
+      0.0f, 0.0f, 1.0f, 1.0f,  // anchor 0
+      0.0f, 0.0f, 1.0f, 1.0f,  // anchor 1
+      0.0f, 0.0f, 0.2f, 0.2f,  // anchor 2
+  };
+  const float scores[] = {
+      0.9f, 0.5f,  // anchor 0: class 0 = 0.9, class 1 = 0.5
+      0.8f, 0.6f,  // anchor 1: class 0 suppressed, class 1 kept
+      0.4f, 0.35f,
+  };
+  const float max_scores[] = {0.9f, 0.8f, 0.4f};
+
+  SsdNmsConfig cfg{0.3f, 0.6f, 2};
+  std::vector<float> out_boxes(8, 0.0f), out_classes(2, 0.0f),
+      out_scores(2, 0.0f);
+  float out_count = 0.0f;
+
+  run_ssd_nms(boxes, scores, max_scores, 3, 2, cfg, out_boxes.data(),
+              out_classes.data(), out_scores.data(), &out_count);
+
+  ASSERT_FLOAT_EQ(out_count, 2.0f);
+  EXPECT_FLOAT_EQ(out_classes[0], 0.0f);
+  EXPECT_FLOAT_EQ(out_scores[0], 0.9f);
+  EXPECT_FLOAT_EQ(out_classes[1], 1.0f);
+  EXPECT_FLOAT_EQ(out_scores[1], 0.6f);
+}
+
+TEST(CoreAISsdNmsTest, EmptyAndInvalidGuards) {
+  SsdNmsConfig cfg{0.5f, 0.6f, 3};
+  std::vector<float> out_boxes(12, 1.0f), out_classes(3, 1.0f),
+      out_scores(3, 1.0f);
+  float out_count = 9.0f;
+
+  // Null inputs zero outputs cleanly.
+  run_ssd_nms(nullptr, nullptr, nullptr, 0, 0, cfg, out_boxes.data(),
+              out_classes.data(), out_scores.data(), &out_count);
+  EXPECT_FLOAT_EQ(out_count, 0.0f);
+  EXPECT_FLOAT_EQ(out_scores[0], 0.0f);
+  EXPECT_FLOAT_EQ(out_boxes[0], 0.0f);
+
+  // Null outputs return safely without crashing.
+  run_ssd_nms(nullptr, nullptr, nullptr, 0, 0, cfg, nullptr, nullptr, nullptr,
+              nullptr);
 }
 
 }  // namespace

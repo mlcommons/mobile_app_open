@@ -232,6 +232,7 @@ def convert_tflite_to_coreai(
     output_aimodel: Path,
     symmetric_w8a8: bool = True,
     batch_size: int = 1,
+    in_graph_nms: bool = False,
 ) -> None:
     model = tflite.Model.GetRootAsModel(tflite_path.read_bytes(), 0)
     sg = model.Subgraphs(0)
@@ -1202,6 +1203,15 @@ def convert_tflite_to_coreai(
                             np.array([1, 1, 1], dtype=np.int32),
                         )
                         max_scores = ca.reshape(ca.reduce_max(scores_fg, [-1]), [num_anchors])
+                        if not in_graph_nms:
+                            env[out_ids[0]] = decoded_boxes
+                            env[out_ids[1]] = ca.reshape(scores_fg, [num_anchors, num_fg])
+                            env[out_ids[2]] = max_scores
+                            out_indices = list(out_ids[:3])
+                            for oid in out_indices:
+                                is_nchw[oid] = False
+                                is_cf[oid] = False
+                            continue
                         best_classes = ca.reshape(ca.argmax(scores_fg, -1), [num_anchors])
 
                         k_top = min(32, num_anchors)
@@ -1386,12 +1396,18 @@ def main() -> None:
         default=1,
         help="Static batch size to export (replaces leading dim 1 on inputs/activations)",
     )
+    parser.add_argument(
+        "--in-graph-nms",
+        action="store_true",
+        help="Keep legacy in-graph Fast NMS for TFLite_Detection_PostProcess instead of 3-output ANE decode + C++ NMS",
+    )
     args = parser.parse_args()
     convert_tflite_to_coreai(
         args.input_tflite,
         args.output_aimodel,
         symmetric_w8a8=not args.no_symmetric,
         batch_size=args.batch_size,
+        in_graph_nms=args.in_graph_nms,
     )
 
 
