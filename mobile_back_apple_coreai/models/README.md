@@ -56,12 +56,13 @@ md5 -r "$SRC"/*.tflite
 
 ```shell
 python3 mobile_back_apple_coreai/models/tflite_to_coreai.py \
-  <input.tflite> <output.aimodel> [--no-symmetric] [--batch-size N] [--in-graph-nms]
+  <input.tflite> <output.aimodel> [--no-symmetric] [--batch-size N] [--in-graph-nms] [--nhwc-output]
 ```
 
 * `--no-symmetric`: Disable symmetric `int8` activation Q/DQ insertion (exports W8A16 instead of W8A8).
 * `--batch-size N`: Statically replace leading batch dim `1` with `N` on inputs and non-constant activation tensors (default: `1`).
 * `--in-graph-nms`: Keep the legacy 4-output in-graph `fp16` Fast NMS lowering for `TFLite_Detection_PostProcess` instead of the default 3-output pure-ANE box decode + C++ greedy per-class NMS.
+* `--nhwc-output`: Keep the legacy NHWC `[1, H, W, C]` output for `DEPTH_TO_SPACE` graph outputs instead of the default compact NCHW `[1, C, H, W]` output.
 
 ## Benchmark Conversion Summary
 
@@ -70,11 +71,11 @@ python3 mobile_back_apple_coreai/models/tflite_to_coreai.py \
 | `image_classification_v2` | `MobileNetV4-Conv-Large-int8-ptq.tflite` | `mobilenetv4_tflite_w8a8.aimodel` | `data-format: NCHW`, default `ANE` |
 | `image_classification_offline_v2` | `MobileNetV4-Conv-Large-int8-ptq.tflite` | `mobilenetv4_tflite_w8a8_b16.aimodel` | `data-format: NCHW`, `batch_size: 16`, default `ANE` |
 | `object_detection` | `mobiledet_qat.tflite` | `mobiledet_w8a8.aimodel` | `data-format: NCHW`, default `ANE` |
-| `image_segmentation_v2` | `mobile_segmenter_r4_quant_argmax_uint8.tflite` | `mosaic_w8a8.aimodel` | `data-format: NCHW`, default `GPU`*; W8A16 (`--no-symmetric`, filename kept for `coreai_settings.pbtxt`) |
-| `super_resolution` | `edsr_f32b5_full_qint8.tflite` | `edsr_w8a8.aimodel` | `data-format: NCHW`, default `GPU`* |
+| `image_segmentation_v2` | `mobile_segmenter_r4_quant_argmax_uint8.tflite` | `mosaic_w8a8.aimodel` | `data-format: NCHW`, default `ANE` (symmetric W8A8, pure-ANE `argmax` → `uint8`)* |
+| `super_resolution` | `edsr_f32b5_full_qint8.tflite` | `edsr_w8a8.aimodel` | `data-format: NCHW`, `output-data-format: NCHW`, default `ANE`* |
 | `natural_language_processing` | `mobilebert_int8_384_nnapi.tflite` | `mobilebert_w8a8.aimodel` | default `ANE` |
 
-*\*Defaults to `GPU` on iOS due to the iOS 27.3 ANE per-query memory leak on large spatial outputs (see [iOS 27.3 ANE Memory Issue](#ios-273-ane-memory-issue) below). `ANE` and `Auto` remain selectable in the app.*
+*\*All 6 benchmarks run purely on `ANE` after resolving the iOS 27.3 temporary `IOSurface` churn issue (see [iOS 27.3 ANE Memory Issue & Fix](#ios-273-ane-memory-issue--fix) below).*
 
 ## Copy-Pasteable Commands
 
@@ -94,8 +95,8 @@ mkdir -p "$OUT"
 # 3. Object Detection (MobileDet + in-CoreAI fp16 Fast NMS)
 "$PYTHON" "$SCRIPT" "$SRC/mobiledet_qat.tflite" "$OUT/mobiledet_w8a8.aimodel"
 
-# 4. Image Segmentation v2 (MOSAIC; W8A16 --no-symmetric, filename kept to match coreai_settings.pbtxt)
-"$PYTHON" "$SCRIPT" "$SRC/mobile_segmenter_r4_quant_argmax_uint8.tflite" "$OUT/mosaic_w8a8.aimodel" --no-symmetric
+# 4. Image Segmentation v2 (MOSAIC; symmetric W8A8, pure-ANE argmax -> uint8)
+"$PYTHON" "$SCRIPT" "$SRC/mobile_segmenter_r4_quant_argmax_uint8.tflite" "$OUT/mosaic_w8a8.aimodel"
 
 # 5. Super Resolution (EDSR)
 "$PYTHON" "$SCRIPT" "$SRC/edsr_f32b5_full_qint8.tflite" "$OUT/edsr_w8a8.aimodel"
@@ -109,6 +110,7 @@ mkdir -p "$OUT"
 ### 1. Symmetric W8A8 & `UINT8`-Only Range Clamping
 
 * `_emit_sym_qdq` re-emits TFLite activations as symmetric `int8` (`zero_point=0`) `ca.quantize` / `ca.dequantize` pairs so ANE can execute W8A8 convolutions directly.
+* `_emit_sym_qdq` restricts symmetric Q/DQ to **4D tensors** (CoreAI 27.3 rejects non-4D symmetric Q/DQ with `'anec.gain_offset_control' op failed to infer returned types`, silently pushing MobileBERT's 24 layers to GPU) and supports `skip_square_4d=True` (automatically enabled when `not has_4d_input`) to keep `[1, H, S, S]` attention score/mask/softmax matrices in FP16 while all vision tensors remain W8A8.
 * `_emit_sym_qdq` and `_quantize_output` broadcast scale/zero-point along a non-unit channel/feature axis (`_pick_quant_axis`) rather than `axis=0` with length `1`, avoiding a CoreAI 27.3 unit-axis `quantize`/`dequantize` bug that corrupts CPU outputs and degraded iPhone 17 Pro GPU MOSAIC (`0.1212 mIoU`).
 * `_clamp_to_quant_range` is intentionally restricted to **`UINT8` tensors only**:
   * On `mobiledet_qat.tflite`, `UINT8` output quantization ranges encode implicit `Relu6` bounds; skipping clamping produces `NaN` in `fp16`.
@@ -119,11 +121,11 @@ mkdir -p "$OUT"
 * `UINT8` or per-tensor quantized weights (`len(scales) == 1`, e.g., MOSAIC) cause MPSGraph `contracting dimensions differ` failures if lowered directly.
 * `_dequantize_weights_oihw` re-quantizes them to per-channel symmetric `int8` (`axis=0`, `zero_point=0`).
 
-### 3. MOSAIC (`RESIZE_BILINEAR` & `ARG_MAX`)
+### 3. MOSAIC (`RESIZE_BILINEAR` & Pure-ANE `ARG_MAX`)
 
 * **`4×` / `8×` `RESIZE_BILINEAR`:** ANE compilation fails with a `PIXEL_SHUFFLE` error on large integer upsampling factors. `tflite_to_coreai.py` chains `2×` `ca.interpolate(..., "linear")` stages instead.
-* **`ARG_MAX` axis:** `ca.argmax(x, axis=1)` on NCHW degrades ANE accuracy (`0.118 mIoU`). Inputs are transposed to NHWC and `ca.argmax(x, axis=3)` is emitted instead (`0.3092 mIoU`).
-* **`--no-symmetric` (W8A16) recommended:** MOSAIC has 76/103 `UINT8` (`zp=0`) activations and defaults to GPU on iOS; exporting with `--no-symmetric` avoids activation Q/DQ error and improves iPhone 17 Pro GPU from `0.2639 mIoU` / `158.36 QPS` (symmetric W8A8) to `0.3110 mIoU` / `161.58 QPS`.
+* **Pure-ANE `ARG_MAX` → `uint8`:** `ca.argmax` and `int32` outputs force `specialized_model_1.mpsgraph` to split MOSAIC into `ANE_region_0_0` + `GPU_region_0`, churning a `16.00 MB` intermediate `IOSurface` per query. For 4D NCHW channel-axis `ARG_MAX` graph outputs with `C <= 255`, `tflite_to_coreai.py` emits an exact first-index pure-ANE lowering (`reduce_max` → `broadcasting_equal` → `mul([C..1])` → `reduce_max` → `sub(C)`) quantized to `uint8` (`[1, 1, 512, 512]`, `256 KB`, compact strides). Both `h18p` and `h19p` compile with `mps.fullyPlacedOnANE` and `mps.noGPUActivity`.
+* **Symmetric W8A8 vs `--no-symmetric` (W8A16) on ANE:** On macOS M4 ANE, symmetric W8A8 runs **1.37× faster** (`717.86` vs `523.09 QPS`) with `0.3083 mIoU` vs `0.3111 mIoU`. On **iPhone 17 Pro ANE**, symmetric W8A8 achieves **`705.30 QPS`** (**4.35×** GPU `162.16 QPS`) and `0.3083 mIoU`. (`--no-symmetric` remains available if running on GPU or prioritizing the `+0.003 mIoU` difference.)
 
 ### 4. MobileDet (`TFLite_Detection_PostProcess`)
 
@@ -134,6 +136,8 @@ mkdir -p "$OUT"
 
 * **Why naive `FULLY_CONNECTED` falls back to GPU:** Lowering constant-weight `FULLY_CONNECTED` via `ca.batch_matmul` with `ca.dequantize(..., axis=1)` crashes `com.apple.ANELargeModelCompilerService` with `NSCocoaErrorDomain Code=4097`, silently falling back the entire 24-layer model to GPU (`8.03 ms` med).
 * **`1×1` `ca.conv2d` lowering:** Constant-weight `FULLY_CONNECTED` is lowered to `1×1` `ca.conv2d` with `w_oihw [out_dim, in_dim, 1, 1]` and `axis=0` `ca.dequantize` in a tracked channel-first `[1, C, 1, M]` (`is_cf`) layout through `ADD`, `MUL`, `RESHAPE`, and `QUANTIZE`. This compiles the entire MobileBERT graph into **1 single ANE region** with zero `Code=4097` errors (`5.33 ms` med, `93.78` F1 on `squad_eval_mini`).
+* **Non-4D `anec.gain_offset_control` fallback fix:** Emitting symmetric `int8` Q/DQ on 2D/3D tensors triggers `'anec.gain_offset_control' op failed to infer returned types` in CoreAI 27.3, silently sending all 24 MobileBERT layers into `GPU_region_1` (leaving only `37 KB` of ANE bitcode on `h18p`; `87.0 QPS` on M4, `96.45 QPS` on iPhone 17 Pro). Restricting `_emit_sym_qdq` to 4D tensors keeps all 24 layers on ANE (`GPU_region_1 = 0`, `1,480 KB` bitcode on `h18p`, `2,722 KB` on `h19p`).
+* **FP16 attention score matrices (`skip_square_4d=not has_4d_input`):** Keeping `[1, 4, 384, 384]` attention score/mask/softmax tensors in FP16 preserves **`94.1121` F1** on `squad_eval_mini` (vs `90.9667` F1 if quantized, and vs CoreML's `92.6121` F1) while lifting M4 ANE from `87.0 → 200.86 QPS` and **iPhone 17 Pro ANE** from `96.45 → 185.11 QPS` (**1.92×**, `0.94×` CoreML).
 * **4-head attention matmul fusion (Pre-pass 1):** `mobilebert_int8_384_nnapi.tflite` unrolls 4-head attention into 4 separate dynamic `FULLY_CONNECTED` ops followed by `CONCATENATION`. Pre-pass 1 fuses each block back into a single 4D `ca.batch_matmul` (**−1,248 ops**).
 * **Q/K/V/Context transpose elimination (Pre-pass 2):** Algebraically simplifies `[1, C, 1, M] ↔ [1, H, D, M] ↔ [1, H, M, D]` split/merge-head chains around channel-first projections (**−144 transposes**).
 
@@ -145,9 +149,11 @@ mkdir -p "$OUT"
 * For `FULLY_CONNECTED` on batched `[B, C, 1, 1]` NCHW tensors, `tflite_to_coreai.py` takes a zero-transpose `1×1` `ca.conv2d` fast path directly to `[B, out_dim, 1, 1]`.
 * Note: `b=32` compiles offline via `xcrun coreai-build compile` (`h18g` `17.6s` / `h19p` `33.6s`), but stalled on runtime load/execution on M6, so **`batch_size=16`** (`7.3s` `h18g` / `13.4s` `h19p` compile) is used.
 
-### 7. EDSR Direct-NHWC `DEPTH_TO_SPACE` Output
+### 7. EDSR `conv_transpose2d` `DEPTH_TO_SPACE` (Compact NCHW Output)
 
-* When `DEPTH_TO_SPACE` is a graph output (as in EDSR `[1, 12, 540, 960] → [1, 1080, 1920, 3]`), `tflite_to_coreai.py` permutes `[n, bs, bs, c_out, h, w]` directly with `[0, 4, 1, 5, 2, 3]` into NHWC in a single op. This eliminates a second full-resolution NCHW→NHWC transpose that failed `ANECCompileOffline` on `h19p` (A20 Pro) and preserves exact `33.81 dB` PSNR.
+* By default, `tflite_to_coreai.py` lowers `DEPTH_TO_SPACE` (`[1, 12, 540, 960] → [1, 3, 1080, 1920]`) via a fixed `{0, 1}` stride-`bs` **`ca.conv_transpose2d`** (`[c_in, c_out, bs, bs]`) in compact **NCHW** `int8` instead of a 6D `reshape → transpose([0, 3, 4, 1, 5, 2]) → reshape`. On M4 ANE, the isolated op drops from `61.81 ms` to **`0.36 ms`**, lifting full EDSR from `113.53 → 212.04 QPS` (**1.87×**) and **iPhone 17 Pro ANE** from `107.68 → 170.79 QPS` (**1.59×**, **1.35×** CoreML) with exact **`33.84 dB`** PSNR.
+* Because width `1920` is a multiple of 64, ANE's `preferredStrides` are 100% compact (`5.93 MiB`, **21.3× smaller** than NHWC `[1, 1080, 1920, 3]`'s 64-byte-aligned `126.56 MiB` stride), eliminating per-query `IOSurface` churn. `libcoreaibackend` transposes `[3, 1080, 1920] → [1080, 1920, 3]` via NEON `vst3q_u8` when `output-data-format: "NCHW"` is set in `coreai_settings.pbtxt`.
+* Pass `--nhwc-output` only if you need the legacy direct-NHWC `[0, 4, 1, 5, 2, 3]` export.
 
 ## Staging Models on iOS
 
@@ -171,9 +177,15 @@ for model in \
 done
 ```
 
-### iOS 27.3 ANE Memory Issue
+### iOS 27.3 ANE Memory Issue & Fix
 
-On iOS 27.3 (observed on both iPhone 17 Pro and iPhone 18 Pro), CoreAI's `.neuralEngine` (and `.default` / `"Auto"`) path fails mid-run on models with large spatial outputs (`super_resolution` and `image_segmentation_v2`). Instruments `Allocations` on iPhone 18 Pro (`edsr_w8a8.aimodel`) showed `CoreAIRuntime` allocating a brand-new **`126.56 MB` `VM: IOSurface`** on **every single query** (`32.09 GB` churned across `252` queries), and exiting after ~23 ANE queries regardless of output buffer mode (`IOSurface`, `mutableBytes:`, omitting `outputViews:`, `ComputeStream.encode` + `MTLBuffer`), pre-compiled `h19p` `.aimodelc`, or periodic `AIModel` reload. This does **not** occur on macOS 27.3 ANE or on iOS 27.3 `GPU`, so `super_resolution` and `image_segmentation_v2` default to `GPU` in [`coreai_settings.pbtxt`](../cpp/backend_coreai/coreai_settings.pbtxt).
+Previously on iOS 27.3, `super_resolution` (EDSR) and `image_segmentation_v2` (MOSAIC) crashed mid-run on `.neuralEngine` due to CoreAI 27.3's deferred reclamation (~1s delay before freeing temporary `IOSurface`s) whenever ANE could not write directly into the caller's output buffer:
+
+1. **EDSR (`+126.56 MB/iter`):** `coreai_util.swift` passed compact `6.22 MB` `IOSurface` buffers (`strides: []`), mismatching ANE's 64-byte-aligned NHWC `preferredStrides = [132710400, 122880, 64, 1]`. Fixed by honoring `NDArrayDescriptor.preferredStrides` / `minimumByteCount` in `TensorBuffer` (also lifting MobileDet from `1,125` to **`1,848 QPS`** on iPhone 17 Pro!) and exporting EDSR as compact NCHW (`5.93 MiB`) + NEON `vst3q_u8` transpose in C++.
+2. **MOSAIC (`+16.00 MB/iter`):** `ca.argmax` + `int32` output forced an `ANE → GPU` partition split with a `16.00 MB` intermediate `IOSurface` per query. Fixed with a pure-ANE NCHW `argmax` quantized to `uint8` (`256 KB`), keeping both `h18p` and `h19p` 100% on ANE (`mps.fullyPlacedOnANE`, `mps.noGPUActivity`).
+3. **Cache-eviction retry:** `CoreAIExecutor` also catches stale `MPSGraphNDXRuntime` cache errors on load, calls `AIModelCache.default.deleteEntries(for: url)`, and retries once automatically.
+
+Verified on macOS 27.3 ANE (`0.0 MB/iter` growth over 80 iterations on both models) and **iPhone 17 Pro (`iOS 27.3.1`, Release)**: all 6 benchmarks now default to **`ANE`** in [`coreai_settings.pbtxt`](../cpp/backend_coreai/coreai_settings.pbtxt) and complete with `is_result_valid: true`.
 
 ## macOS CLI Verification
 

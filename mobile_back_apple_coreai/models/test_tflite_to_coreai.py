@@ -114,6 +114,7 @@ def _install_stubs():
         "transpose",
         "pad",
         "conv2d",
+        "conv_transpose2d",
         "reduce_mean",
         "concat",
         "split",
@@ -166,6 +167,7 @@ def _install_stubs():
         SPLIT=10,
         SOFTMAX=11,
         CUSTOM=12,
+        DEPTH_TO_SPACE=13,
     )
     tflite_mod.ActivationFunctionType = types.SimpleNamespace(NONE=0, RELU=1, RELU6=3)
     tflite_mod.Padding = types.SimpleNamespace(SAME=0, VALID=1)
@@ -221,11 +223,16 @@ def _install_stubs():
         def AlignCorners(self):
             return self._d.get("align_corners", False)
 
+    class _DepthToSpaceOptions(_OptsBase):
+        def BlockSize(self):
+            return self._d["block_size"]
+
     tflite_mod.Pool2DOptions = _Pool2DOptions
     tflite_mod.ReducerOptions = _ReducerOptions
     tflite_mod.ConcatenationOptions = _ConcatenationOptions
     tflite_mod.SplitOptions = _SplitOptions
     tflite_mod.ResizeBilinearOptions = _ResizeBilinearOptions
+    tflite_mod.DepthToSpaceOptions = _DepthToSpaceOptions
 
     fb_mod = types.ModuleType("flatbuffers")
     fb_mod.flexbuffers = types.SimpleNamespace(Loads=lambda b: {})
@@ -375,7 +382,9 @@ class _FakeModel:
         return self._bufs[i]
 
 
-def _run_mock_convert(model, in_graph_nms=False, capture_outputs=None):
+def _run_mock_convert(
+    model, in_graph_nms=False, nhwc_output=False, capture_outputs=None
+):
     """Run convert_tflite_to_coreai on a fake model while recording emitted ca.* calls."""
     recorded = []
     ca = tc.ca
@@ -394,6 +403,7 @@ def _run_mock_convert(model, in_graph_nms=False, capture_outputs=None):
         "transpose",
         "pad",
         "conv2d",
+        "conv_transpose2d",
         "reduce_mean",
         "concat",
         "split",
@@ -454,6 +464,7 @@ def _run_mock_convert(model, in_graph_nms=False, capture_outputs=None):
                     symmetric_w8a8=False,
                     batch_size=1,
                     in_graph_nms=in_graph_nms,
+                    nhwc_output=nhwc_output,
                 )
             finally:
                 _DummyGraphOp.set_outputs_spec_from_dict = orig_set_outputs
@@ -689,6 +700,47 @@ class TestQuantAxis(unittest.TestCase):
         self.assertEqual(z_2d.dtype, np.int8)
         self.assertEqual(zf_2d.shape, (1000,))
 
+    def test_emit_sym_qdq_skips_non_4d_tensors(self):
+        qinfo = {
+            "scales": np.array([0.05], dtype=np.float32),
+            "zps": np.array([0], dtype=np.int64),
+            "qdim": 0,
+            "ttype": tc.tflite.TensorType.INT8,
+        }
+        calls = []
+
+        def _rec(name):
+            def _fn(*args):
+                calls.append(name)
+                return _DummyValue(name, *args)
+
+            return _fn
+
+        val_3d = _DummyValue("act_3d")
+        val_3d.type = types.SimpleNamespace(shape=(1, 384, 128))
+        val_2d = _DummyValue("act_2d")
+        val_2d.type = types.SimpleNamespace(shape=(384, 128))
+        val_4d = _DummyValue("act_4d")
+        val_4d.type = types.SimpleNamespace(shape=(1, 128, 1, 384))
+        val_sq = _DummyValue("act_sq")
+        val_sq.type = types.SimpleNamespace(shape=(1, 4, 384, 384))
+
+        with (
+            patch.object(tc.ca, "quantize", side_effect=_rec("quantize")),
+            patch.object(tc.ca, "dequantize", side_effect=_rec("dequantize")),
+        ):
+            self.assertIs(tc._emit_sym_qdq(val_3d, qinfo), val_3d)
+            self.assertIs(tc._emit_sym_qdq(val_2d, qinfo), val_2d)
+            self.assertIs(
+                tc._emit_sym_qdq(val_sq, qinfo, skip_square_4d=True), val_sq
+            )
+            self.assertEqual(calls, [])
+            tc._emit_sym_qdq(val_4d, qinfo, skip_square_4d=True)
+            self.assertEqual(calls, ["quantize", "dequantize"])
+            calls.clear()
+            tc._emit_sym_qdq(val_sq, qinfo, skip_square_4d=False)
+            self.assertEqual(calls, ["quantize", "dequantize"])
+
 
 class TestDetectionPostProcess(unittest.TestCase):
     def _make_model(self):
@@ -731,6 +783,72 @@ class TestDetectionPostProcess(unittest.TestCase):
             list(outputs.keys()), ["output_0", "output_1", "output_2", "output_3"]
         )
         self.assertIn("argsort", [name for name, _, _, _ in recorded])
+
+
+class TestAneMemoryWorkarounds(unittest.TestCase):
+    def _make_depth_to_space_model(self):
+        BO = tc.tflite.BuiltinOperator
+        I8 = tc.tflite.TensorType.INT8
+        tensors = [
+            _FakeTensor(0, "in", [1, 4, 6, 12], I8),
+            _FakeTensor(1, "out", [1, 8, 12, 3], I8),
+        ]
+        ops = [_FakeOp(0, [0], [1], {"block_size": 2})]
+        return _FakeModel([BO.DEPTH_TO_SPACE], tensors, ops, [0], [1])
+
+    def test_depth_to_space_output_defaults_to_nchw(self):
+        recorded = _run_mock_convert(self._make_depth_to_space_model())
+        convt_calls = [
+            args for name, args, _, _ in recorded if name == "conv_transpose2d"
+        ]
+        self.assertEqual(len(convt_calls), 1)
+        w_const = convt_calls[0][1]
+        self.assertEqual(w_const.op, "const")
+        w_arr = w_const.args[0]
+        self.assertEqual(w_arr.shape, (12, 3, 2, 2))
+        self.assertEqual(w_arr.dtype, np.float16)
+        self.assertTrue(np.array_equal(np.unique(w_arr), np.array([0.0, 1.0], dtype=np.float16)))
+        self.assertEqual(list(convt_calls[0][2]), [2, 2])
+        transposes = [
+            list(args[1]) for name, args, _, _ in recorded if name == "transpose"
+        ]
+        self.assertNotIn([0, 3, 4, 1, 5, 2], transposes)
+        self.assertNotIn([0, 4, 1, 5, 2, 3], transposes)
+        self.assertNotIn([0, 2, 3, 1], transposes)
+
+    def test_depth_to_space_output_nhwc_flag(self):
+        recorded = _run_mock_convert(
+            self._make_depth_to_space_model(), nhwc_output=True
+        )
+        transposes = [
+            list(args[1]) for name, args, _, _ in recorded if name == "transpose"
+        ]
+        self.assertIn([0, 4, 1, 5, 2, 3], transposes)
+        self.assertNotIn([0, 2, 3, 1], transposes)
+
+    def test_argmax_nchw_graph_output_uses_pure_ane_uint8(self):
+        BO = tc.tflite.BuiltinOperator
+        F16 = tc.tflite.TensorType.FLOAT16
+        I32 = tc.tflite.TensorType.INT32
+        tensors = [
+            _FakeTensor(0, "in", [1, 8, 8, 31], F16),
+            _FakeTensor(1, "axis", [1], I32, np.array([3], dtype=np.int32)),
+            _FakeTensor(2, "out", [1, 8, 8], I32),
+        ]
+        ops = [_FakeOp(0, [0, 1], [2])]
+        model = _FakeModel([BO.ARG_MAX], tensors, ops, [0], [2])
+        outputs = {}
+        recorded = _run_mock_convert(model, capture_outputs=outputs)
+        op_names = [name for name, _, _, _ in recorded]
+        self.assertNotIn("argmax", op_names)
+        self.assertIn("reduce_max", op_names)
+        self.assertIn("broadcasting_equal", op_names)
+        quant_calls = [
+            args for name, args, _, _ in recorded if name == "quantize"
+        ]
+        self.assertEqual(len(quant_calls), 1)
+        self.assertEqual(quant_calls[0][2].dtype, np.uint8)
+        self.assertEqual(outputs["output"].op, "quantize")
 
 
 if __name__ == "__main__":

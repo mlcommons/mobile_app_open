@@ -123,6 +123,81 @@ TEST(CoreAITransposeTest, HandlesNullAndZeroDimensions) {
   EXPECT_EQ(data[2], 3.0f);
 }
 
+template <typename T>
+std::vector<T> ReferenceNchwToNhwc(const std::vector<T>& src, int N, int C,
+                                   int H, int W) {
+  std::vector<T> dst(src.size());
+  for (int n = 0; n < N; ++n) {
+    for (int h = 0; h < H; ++h) {
+      for (int w = 0; w < W; ++w) {
+        for (int c = 0; c < C; ++c) {
+          dst[((n * H + h) * W + w) * C + c] =
+              src[((n * C + c) * H + h) * W + w];
+        }
+      }
+    }
+  }
+  return dst;
+}
+
+TEST(CoreAITransposeTest, NchwToNhwcInt8NeonAndTail) {
+  for (int N : {1, 2}) {
+    for (auto [H, W] : {std::pair{4, 4}, std::pair{3, 7}, std::pair{5, 11}}) {
+      constexpr int C = 3;
+      std::vector<int8_t> src(N * C * H * W);
+      for (size_t i = 0; i < src.size(); ++i) {
+        src[i] =
+            static_cast<int8_t>((static_cast<int>(i * 13 + 5) % 256) - 128);
+      }
+      std::vector<int8_t> dst(src.size(), 0);
+      convert_nchw_to_nhwc(src.data(), dst.data(), N, C, H, W);
+      EXPECT_EQ(dst, ReferenceNchwToNhwc(src, N, C, H, W));
+    }
+  }
+}
+
+TEST(CoreAITransposeTest, NchwToNhwcUint8FloatAndGeneralC) {
+  constexpr int N = 2;
+  constexpr int H = 5;
+  constexpr int W = 7;
+
+  std::vector<uint8_t> u8_src(N * 3 * H * W);
+  for (size_t i = 0; i < u8_src.size(); ++i) {
+    u8_src[i] = static_cast<uint8_t>((i * 17 + 1) & 0xFF);
+  }
+  std::vector<uint8_t> u8_dst(u8_src.size(), 0);
+  convert_nchw_to_nhwc(u8_src.data(), u8_dst.data(), N, 3, H, W);
+  EXPECT_EQ(u8_dst, ReferenceNchwToNhwc(u8_src, N, 3, H, W));
+
+  std::vector<float> f_src(N * 3 * H * W);
+  for (size_t i = 0; i < f_src.size(); ++i) {
+    f_src[i] = static_cast<float>(i) * 0.5f;
+  }
+  std::vector<float> f_dst(f_src.size(), 0.0f);
+  convert_nchw_to_nhwc(f_src.data(), f_dst.data(), N, 3, H, W);
+  EXPECT_EQ(f_dst, ReferenceNchwToNhwc(f_src, N, 3, H, W));
+
+  std::vector<int8_t> c4_src(N * 4 * H * W);
+  for (size_t i = 0; i < c4_src.size(); ++i) {
+    c4_src[i] = static_cast<int8_t>((i % 127) - 64);
+  }
+  std::vector<int8_t> c4_dst(c4_src.size(), 0);
+  convert_nchw_to_nhwc(c4_src.data(), c4_dst.data(), N, 4, H, W);
+  EXPECT_EQ(c4_dst, ReferenceNchwToNhwc(c4_src, N, 4, H, W));
+}
+
+TEST(CoreAITransposeTest, NchwToNhwcHandlesNullAndZero) {
+  std::vector<int8_t> src = {1, 2, 3};
+  std::vector<int8_t> dst(3, 42);
+  convert_nchw_to_nhwc<int8_t>(nullptr, dst.data(), 1, 3, 1, 1);
+  convert_nchw_to_nhwc<int8_t>(src.data(), nullptr, 1, 3, 1, 1);
+  convert_nchw_to_nhwc(src.data(), dst.data(), 0, 3, 1, 1);
+  convert_nchw_to_nhwc(src.data(), dst.data(), 1, 0, 1, 1);
+  convert_nchw_to_nhwc(src.data(), dst.data(), 1, 3, 0, 1);
+  convert_nchw_to_nhwc(src.data(), dst.data(), 1, 3, 1, 0);
+  EXPECT_EQ(dst, (std::vector<int8_t>{42, 42, 42}));
+}
+
 TEST(CoreAIBackendCApiTest, MatchesHardwareExposesFallbackCoexist) {
   const char* not_allowed = nullptr;
   const char* settings = nullptr;

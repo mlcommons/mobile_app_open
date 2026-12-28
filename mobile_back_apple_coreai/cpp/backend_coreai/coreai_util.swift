@@ -65,25 +65,73 @@ private func runBlocking<T>(
 private final class TensorBuffer: @unchecked Sendable {
   let name: String
   let shape: [Int]
+  let compactStrides: [Int]
+  let strides: [Int]
   let scalarType: NDArray.ScalarType
   let mlperfTypeCode: Int32
+  let elementBytes: Int
   let elementCount: Int
-  let byteCount: Int
+  let compactByteCount: Int
+  let allocByteCount: Int
+  let isSampleContiguous: Bool
+  let sampleStrideBytes: Int
+  let needsUnpack: Bool
   let surface: IOSurface?
   let data: UnsafeMutableRawPointer
+  let unpackBuffer: UnsafeMutableRawPointer?
 
-  init(name: String, descriptor: NDArrayDescriptor) throws {
+  private static func computeCompactStrides(for shape: [Int]) -> [Int] {
+    guard !shape.isEmpty else { return [] }
+    var s = Array(repeating: 1, count: shape.count)
+    if shape.count > 1 {
+      for i in stride(from: shape.count - 2, through: 0, by: -1) {
+        s[i] = s[i + 1] * max(1, shape[i + 1])
+      }
+    }
+    return s
+  }
+
+  init(name: String, descriptor: NDArrayDescriptor, modelBatch: Int) throws {
     self.name = name
     self.shape = descriptor.shape
     self.scalarType = descriptor.scalarType
-    let (typeCode, elementBytes) = try Self.typeInfo(for: descriptor.scalarType)
+    let (typeCode, elemBytes) = try Self.typeInfo(for: descriptor.scalarType)
     self.mlperfTypeCode = typeCode
+    self.elementBytes = elemBytes
     let count = max(1, descriptor.shape.reduce(1, *))
     self.elementCount = count
-    let bytes = count * elementBytes
-    self.byteCount = bytes
+    let compactBytes = count * elemBytes
+    self.compactByteCount = compactBytes
 
-    let allocSize = max(bytes, 1)
+    let cStrides = Self.computeCompactStrides(for: descriptor.shape)
+    self.compactStrides = cStrides
+
+    let prefStrides = descriptor.preferredStrides
+    let usePreferred =
+      prefStrides.count == descriptor.shape.count && descriptor.minimumByteCount >= compactBytes
+    let resolvedStrides = usePreferred ? prefStrides : []
+    self.strides = resolvedStrides
+    let allocSize =
+      usePreferred
+      ? max(descriptor.minimumByteCount, compactBytes, 1)
+      : max(compactBytes, 1)
+    self.allocByteCount = allocSize
+
+    let isCompact = resolvedStrides.isEmpty || resolvedStrides == cStrides
+    if isCompact {
+      self.isSampleContiguous = true
+      self.sampleStrideBytes = compactBytes / max(1, modelBatch)
+    } else if !descriptor.shape.isEmpty && descriptor.shape[0] == modelBatch
+      && resolvedStrides.dropFirst().elementsEqual(cStrides.dropFirst())
+    {
+      self.isSampleContiguous = true
+      self.sampleStrideBytes = resolvedStrides[0] * elemBytes
+    } else {
+      self.isSampleContiguous = false
+      self.sampleStrideBytes = compactBytes / max(1, modelBatch)
+    }
+    self.needsUnpack = !self.isSampleContiguous
+
     if let surface = IOSurface(properties: [.allocSize: allocSize]),
       surface.allocationSize >= allocSize,
       UInt(bitPattern: surface.baseAddress) % 64 == 0
@@ -98,6 +146,22 @@ private final class TensorBuffer: @unchecked Sendable {
       self.surface = nil
       self.data = pointer
     }
+
+    if self.needsUnpack {
+      var unpackPtr: UnsafeMutableRawPointer?
+      let unpackAlloc = max(compactBytes, 1)
+      guard posix_memalign(&unpackPtr, 64, unpackAlloc) == 0, let unpackPtr else {
+        if self.surface == nil {
+          free(self.data)
+        }
+        throw CoreAIError.message("Failed to allocate unpack buffer for \(name)")
+      }
+      memset(unpackPtr, 0, unpackAlloc)
+      self.unpackBuffer = unpackPtr
+    } else {
+      self.unpackBuffer = nil
+    }
+
     if let surface {
       surface.lock(options: [], seed: nil)
       memset(self.data, 0, allocSize)
@@ -110,6 +174,119 @@ private final class TensorBuffer: @unchecked Sendable {
   deinit {
     if surface == nil {
       free(data)
+    }
+    if let unpackBuffer {
+      free(unpackBuffer)
+    }
+  }
+
+  func unpackToCompact() {
+    guard let dstBase = unpackBuffer else { return }
+    let rank = shape.count
+    if rank == 0 || isSampleContiguous {
+      memcpy(dstBase, data, compactByteCount)
+      return
+    }
+    let lastDim = shape[rank - 1]
+    if strides[rank - 1] == 1 {
+      let rowBytes = lastDim * elementBytes
+      let outerCount = elementCount / max(1, lastDim)
+      var coord = Array(repeating: 0, count: rank - 1)
+      for outer in 0..<outerCount {
+        var srcElem = 0
+        for d in 0..<(rank - 1) {
+          srcElem += coord[d] * strides[d]
+        }
+        memcpy(
+          dstBase.advanced(by: outer * rowBytes),
+          data.advanced(by: srcElem * elementBytes),
+          rowBytes
+        )
+        for d in stride(from: rank - 2, through: 0, by: -1) {
+          coord[d] += 1
+          if coord[d] < shape[d] {
+            break
+          }
+          coord[d] = 0
+        }
+      }
+    } else {
+      var coord = Array(repeating: 0, count: rank)
+      for idx in 0..<elementCount {
+        var srcElem = 0
+        for d in 0..<rank {
+          srcElem += coord[d] * strides[d]
+        }
+        memcpy(
+          dstBase.advanced(by: idx * elementBytes),
+          data.advanced(by: srcElem * elementBytes),
+          elementBytes
+        )
+        for d in stride(from: rank - 1, through: 0, by: -1) {
+          coord[d] += 1
+          if coord[d] < shape[d] {
+            break
+          }
+          coord[d] = 0
+        }
+      }
+    }
+  }
+
+  func packFromCompact(src: UnsafeRawPointer, batchSlot: Int, modelBatch: Int) {
+    if isSampleContiguous {
+      let sampleBytes = compactByteCount / max(1, modelBatch)
+      memcpy(data.advanced(by: batchSlot * sampleStrideBytes), src, sampleBytes)
+      return
+    }
+    let rank = shape.count
+    let sampleElems = elementCount / max(1, modelBatch)
+    let startOuter = batchSlot * (shape[0] / max(1, modelBatch))
+    if rank >= 1 && strides[rank - 1] == 1 {
+      let lastDim = shape[rank - 1]
+      let rowBytes = lastDim * elementBytes
+      let rowsPerSample = sampleElems / max(1, lastDim)
+      var coord = Array(repeating: 0, count: rank - 1)
+      for row in 0..<rowsPerSample {
+        var dstElem = 0
+        for d in 0..<(rank - 1) {
+          let c = (d == 0) ? (coord[0] + startOuter) : coord[d]
+          dstElem += c * strides[d]
+        }
+        memcpy(
+          data.advanced(by: dstElem * elementBytes),
+          src.advanced(by: row * rowBytes),
+          rowBytes
+        )
+        for d in stride(from: rank - 2, through: 0, by: -1) {
+          coord[d] += 1
+          if coord[d] < shape[d] {
+            break
+          }
+          coord[d] = 0
+        }
+      }
+    } else {
+      var coord = Array(repeating: 0, count: rank)
+      for idx in 0..<sampleElems {
+        var dstElem = 0
+        for d in 0..<rank {
+          let c = (d == 0) ? (coord[0] + startOuter) : coord[d]
+          dstElem += c * strides[d]
+        }
+        memcpy(
+          data.advanced(by: dstElem * elementBytes),
+          src.advanced(by: idx * elementBytes),
+          elementBytes
+        )
+        for d in stride(from: rank - 1, through: 0, by: -1) {
+          coord[d] += 1
+          if coord[d] < shape[d] {
+            break
+          }
+          coord[d] = 0
+        }
+      }
     }
   }
 
@@ -159,15 +336,28 @@ public class CoreAIExecutor: NSObject {
       }
     }()
 
-    let loadedModel = try runBlocking {
-      try await AIModel(contentsOf: url, options: options)
+    let loadModelAndFunction: @Sendable () async throws -> (AIModel, InferenceFunction) = {
+      let m = try await AIModel(contentsOf: url, options: options)
+      let fnName =
+        m.functionNames.contains("main")
+        ? "main"
+        : (m.functionNames.first ?? "main")
+      guard let f = try m.loadFunction(named: fnName) else {
+        throw CoreAIError.message("CoreAI function '\(fnName)' not found in \(modelPath)")
+      }
+      return (m, f)
     }
-    let fnName =
-      loadedModel.functionNames.contains("main")
-      ? "main"
-      : (loadedModel.functionNames.first ?? "main")
-    guard let loadedFn = try loadedModel.loadFunction(named: fnName) else {
-      throw CoreAIError.message("CoreAI function '\(fnName)' not found in \(modelPath)")
+
+    let (loadedModel, loadedFn) = try runBlocking {
+      do {
+        return try await loadModelAndFunction()
+      } catch {
+        NSLog(
+          "CoreAIExecutor: load failed for \(modelPath) (\(error)); clearing AIModelCache entry and retrying"
+        )
+        try? AIModelCache.default.deleteEntries(for: url)
+        return try await loadModelAndFunction()
+      }
     }
 
     let desc = loadedFn.descriptor
@@ -203,7 +393,8 @@ public class CoreAIExecutor: NSObject {
         guard case .ndArray(let ndDesc) = desc.inputDescriptor(of: name) else {
           throw CoreAIError.message("Input '\(name)' is not an NDArray")
         }
-        let buf = try TensorBuffer(name: name, descriptor: ndDesc)
+        let buf = try TensorBuffer(
+          name: name, descriptor: ndDesc, modelBatch: resolvedModelBatch)
         guard buf.elementCount % resolvedModelBatch == 0 else {
           throw CoreAIError.message(
             "Input '\(name)' element count \(buf.elementCount) is not divisible by batch \(resolvedModelBatch)"
@@ -218,7 +409,8 @@ public class CoreAIExecutor: NSObject {
         guard case .ndArray(let ndDesc) = desc.outputDescriptor(of: name) else {
           throw CoreAIError.message("Output '\(name)' is not an NDArray")
         }
-        let buf = try TensorBuffer(name: name, descriptor: ndDesc)
+        let buf = try TensorBuffer(
+          name: name, descriptor: ndDesc, modelBatch: resolvedModelBatch)
         guard buf.elementCount % resolvedModelBatch == 0 else {
           throw CoreAIError.message(
             "Output '\(name)' element count \(buf.elementCount) is not divisible by batch \(resolvedModelBatch)"
@@ -272,6 +464,18 @@ public class CoreAIExecutor: NSObject {
     return outputBuffers[0][i].elementCount / modelBatch
   }
 
+  public func getOutputRankAt(_ i: Int) -> Int {
+    guard !outputBuffers.isEmpty, i >= 0, i < outputBuffers[0].count else { return 0 }
+    return outputBuffers[0][i].shape.count
+  }
+
+  public func getOutputDimAt(_ i: Int, dim: Int) -> Int {
+    guard !outputBuffers.isEmpty, i >= 0, i < outputBuffers[0].count else { return 0 }
+    let shape = outputBuffers[0][i].shape
+    guard dim >= 0, dim < shape.count else { return 0 }
+    return shape[dim]
+  }
+
   public func setInputData(_ data: UnsafeRawPointer?, at i: Int, batchIndex: Int) -> Bool {
     guard let data,
       batchIndex >= 0, batchIndex < batchSize,
@@ -280,14 +484,12 @@ public class CoreAIExecutor: NSObject {
     let chunk = batchIndex / modelBatch
     let slot = batchIndex % modelBatch
     let buf = inputBuffers[chunk][i]
-    let sampleBytes = buf.byteCount / modelBatch
-    let dst = buf.data.advanced(by: slot * sampleBytes)
     if let surface = buf.surface {
       guard surface.lock(options: [], seed: nil) == 0 else { return false }
-      memcpy(dst, data, sampleBytes)
+      buf.packFromCompact(src: data, batchSlot: slot, modelBatch: modelBatch)
       surface.unlock(options: [], seed: nil)
     } else {
-      memcpy(dst, data, sampleBytes)
+      buf.packFromCompact(src: data, batchSlot: slot, modelBatch: modelBatch)
     }
     return true
   }
@@ -304,8 +506,12 @@ public class CoreAIExecutor: NSObject {
     let chunk = batchIndex / modelBatch
     let slot = batchIndex % modelBatch
     let buf = outputBuffers[chunk][i]
-    let sampleBytes = buf.byteCount / modelBatch
-    data.pointee = buf.data.advanced(by: slot * sampleBytes)
+    if buf.needsUnpack, let unpackPtr = buf.unpackBuffer {
+      let sampleBytes = buf.compactByteCount / modelBatch
+      data.pointee = unpackPtr.advanced(by: slot * sampleBytes)
+    } else {
+      data.pointee = buf.data.advanced(by: slot * buf.sampleStrideBytes)
+    }
     return true
   }
 
@@ -323,20 +529,22 @@ public class CoreAIExecutor: NSObject {
               ioSurface: surface,
               byteOffset: 0,
               scalarType: buf.scalarType,
-              shape: buf.shape
+              shape: buf.shape,
+              strides: buf.strides
             ),
             borrowing: inBufs
           ),
           for: buf.name
         )
       } else {
-        let bytes = RawSpan(_unsafeStart: buf.data, byteCount: buf.byteCount)
+        let bytes = RawSpan(_unsafeStart: buf.data, byteCount: buf.allocByteCount)
         inputViews.insert(
           _overrideLifetime(
             NDArray.RawView(
               bytes: bytes,
               scalarType: buf.scalarType,
-              shape: buf.shape
+              shape: buf.shape,
+              strides: buf.strides
             ),
             borrowing: inBufs
           ),
@@ -354,20 +562,22 @@ public class CoreAIExecutor: NSObject {
               ioSurface: surface,
               byteOffset: 0,
               scalarType: buf.scalarType,
-              shape: buf.shape
+              shape: buf.shape,
+              strides: buf.strides
             ),
             borrowing: outBufs
           ),
           for: buf.name
         )
       } else {
-        let bytes = MutableRawSpan(_unsafeStart: buf.data, byteCount: buf.byteCount)
+        let bytes = MutableRawSpan(_unsafeStart: buf.data, byteCount: buf.allocByteCount)
         outputViews.insert(
           _overrideLifetime(
             NDArray.MutableRawView(
               mutableBytes: bytes,
               scalarType: buf.scalarType,
-              shape: buf.shape
+              shape: buf.shape,
+              strides: buf.strides
             ),
             borrowing: outBufs
           ),
@@ -377,11 +587,16 @@ public class CoreAIExecutor: NSObject {
     }
     _ = try await fn.run(inputs: inputViews, outputViews: consume outputViews)
     // Synchronize IOSurface-backed outputs for CPU reads while leaving them
-    // unlocked for subsequent fn.run calls.
+    // unlocked for subsequent fn.run calls, and unpack strided outputs.
     for buf in outBufs {
       if let surface = buf.surface {
         surface.lock(options: .readOnly, seed: nil)
+        if buf.needsUnpack {
+          buf.unpackToCompact()
+        }
         surface.unlock(options: .readOnly, seed: nil)
+      } else if buf.needsUnpack {
+        buf.unpackToCompact()
       }
     }
   }

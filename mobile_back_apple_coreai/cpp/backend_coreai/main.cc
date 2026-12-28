@@ -36,6 +36,13 @@ struct CoreAIBackendData {
   int32_t batch_size = 1;
   bool expectNCHW = false;
   std::vector<uint8_t> transpose_scratch;
+  bool transpose_output_nchw_to_nhwc = false;
+  int out_nchw_c = 0;
+  int out_nchw_h = 0;
+  int out_nchw_w = 0;
+  int32_t out_nchw_type_code = 0;
+  size_t out_nchw_sample_bytes = 0;
+  std::vector<uint8_t> output_nhwc_buf;
   bool ssd_nms_enabled = false;
   mlperf::mobile::coreai::SsdNmsConfig nms_cfg;
   int nms_num_anchors = 0;
@@ -174,6 +181,38 @@ mlperf_backend_ptr_t mlperf_backend_create(
                   << ", max_det=" << max_det << ")";
       }
     }
+    std::string outDataFormat = mlperf::mobile::GetConfigValue(
+        configs, "output-data-format", std::string(""));
+    if (outDataFormat == "NCHW" && [executor getOutputCount] == 1 &&
+        [executor getOutputRankAt:0] == 4) {
+      int c = static_cast<int>([executor getOutputDimAt:0 dim:1]);
+      int h = static_cast<int>([executor getOutputDimAt:0 dim:2]);
+      int w = static_cast<int>([executor getOutputDimAt:0 dim:3]);
+      int32_t type_code = [executor getOutputTypeAt:0];
+      size_t elem_bytes = 0;
+      if (type_code == 0) {
+        elem_bytes = sizeof(float);
+      } else if (type_code == 2 || type_code == 3) {
+        elem_bytes = 1;
+      }
+      // Guard against legacy NHWC [1, H, W, C] models where dim 1 is large.
+      if (elem_bytes > 0 && c > 0 && c <= 4 && h > 4 && w > 4) {
+        backend_data->out_nchw_c = c;
+        backend_data->out_nchw_h = h;
+        backend_data->out_nchw_w = w;
+        backend_data->out_nchw_type_code = type_code;
+        backend_data->out_nchw_sample_bytes =
+            static_cast<size_t>(c) * static_cast<size_t>(h) *
+            static_cast<size_t>(w) * elem_bytes;
+        backend_data->output_nhwc_buf.resize(
+            static_cast<size_t>(batch_size) *
+            backend_data->out_nchw_sample_bytes);
+        backend_data->transpose_output_nchw_to_nhwc = true;
+        LOG(INFO) << "CoreAI output NCHW->NHWC transpose enabled (C=" << c
+                  << ", H=" << h << ", W=" << w << ", type=" << type_code
+                  << ")";
+      }
+    }
   }
   NSString* accel = [executor getAccelerator];
   backend_data->accelerator = accel ? accel.UTF8String : "CoreAI";
@@ -218,6 +257,33 @@ mlperf_status_t mlperf_backend_issue_query(mlperf_backend_ptr_t backend_ptr,
           backend_data->nms_classes.data() + bs * m,
           backend_data->nms_scores.data() + bs * m,
           backend_data->nms_count.data() + bs);
+    }
+  }
+  if (backend_data->transpose_output_nchw_to_nhwc) {
+    for (int32_t b = 0; b < backend_data->batch_size; ++b) {
+      void* raw = nullptr;
+      if (![backend_data->executor getOutputData:&raw at:0 batchIndex:b] ||
+          !raw) {
+        return MLPERF_FAILURE;
+      }
+      uint8_t* dst =
+          backend_data->output_nhwc_buf.data() +
+          static_cast<size_t>(b) * backend_data->out_nchw_sample_bytes;
+      if (backend_data->out_nchw_type_code == 0) {
+        mlperf::mobile::coreai::convert_nchw_to_nhwc(
+            static_cast<const float*>(raw), reinterpret_cast<float*>(dst), 1,
+            backend_data->out_nchw_c, backend_data->out_nchw_h,
+            backend_data->out_nchw_w);
+      } else if (backend_data->out_nchw_type_code == 2) {
+        mlperf::mobile::coreai::convert_nchw_to_nhwc(
+            static_cast<const int8_t*>(raw), reinterpret_cast<int8_t*>(dst), 1,
+            backend_data->out_nchw_c, backend_data->out_nchw_h,
+            backend_data->out_nchw_w);
+      } else {
+        mlperf::mobile::coreai::convert_nchw_to_nhwc(
+            static_cast<const uint8_t*>(raw), dst, 1, backend_data->out_nchw_c,
+            backend_data->out_nchw_h, backend_data->out_nchw_w);
+      }
     }
   }
   return MLPERF_SUCCESS;
@@ -313,6 +379,14 @@ mlperf_status_t mlperf_backend_get_output(mlperf_backend_ptr_t backend_ptr,
       default:
         return MLPERF_FAILURE;
     }
+  }
+  if (backend_data->transpose_output_nchw_to_nhwc && i == 0) {
+    if (!data || static_cast<int32_t>(batch_index) >= backend_data->batch_size)
+      return MLPERF_FAILURE;
+    *data =
+        backend_data->output_nhwc_buf.data() +
+        static_cast<size_t>(batch_index) * backend_data->out_nchw_sample_bytes;
+    return MLPERF_SUCCESS;
   }
   if ([backend_data->executor getOutputData:data at:i batchIndex:batch_index])
     return MLPERF_SUCCESS;

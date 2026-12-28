@@ -19,22 +19,24 @@ Measured on **Apple M6** (`macOS 27.3`, Build `26C62`) using the MLPerf Mobile C
 
 *†Recorded with the initial symmetric W8A8 MOSAIC export; re-exporting with `--no-symmetric` (W8A16) achieves `0.3110 mIoU` on macOS M4 GPU (`0.3111` ANE, `0.3109` CPU) and iPhone 17 Pro GPU (see [`models/README.md`](models/README.md#3-mosaic-resize_bilinear--arg_max)).*
 
-### iPhone 17 Pro (`iOS 27.3.1`, Release) Results
+### iPhone 17 Pro (`iOS 27.3.1`, Release): CoreAI vs CoreML
 
-Measured on **iPhone 17 Pro** (`iPhone18,1`, Apple A19 Pro, `iOS 27.3.1` Build `24C101`) using Release mode (`WITH_APPLE=1 WITH_COREAI=1 WITH_TFLITE=1`, `libcoreaibackend`, tiny accuracy datasets, all runs `VALID`):
+Measured on **iPhone 17 Pro** (`iPhone18,1`, Apple A19 Pro, `iOS 27.3.1` Build `24C101`) using Release mode (`WITH_APPLE=1 WITH_COREAI=1 WITH_TFLITE=1`, tiny accuracy datasets, all runs `is_result_valid: true`). **CoreAI** runs all 6 benchmarks on **`ANE`** (`libcoreaibackend`); **CoreML** uses its default **`CPU & GPU & ANE`** delegate (`libcoremlbackend`).
 
-| Benchmark | CoreAI Model | Accel | Throughput | Mean / p90 Latency | Accuracy (dataset, samples) |
-| :--- | :--- | :---: | :---: | :---: | :---: |
-| **`image_classification_v2`** | `mobilenetv4_tflite_w8a8.aimodel` | ANE (`b=1`) | `970.76 QPS` | `0.99 ms` / `1.03 ms` | `82.00%` (`imagenet_tiny`, 100) |
-| **`image_classification_offline_v2`** | `mobilenetv4_tflite_w8a8_b16.aimodel` | ANE (`b=16`) | `1,234.74 Samples/s` | — | `80.00%` (`imagenet_tiny`, 16) |
-| **`object_detection`** | `mobiledet_w8a8.aimodel` | ANE (`b=1`) | **`1,125.23 QPS`** | **`0.82 ms` / `0.89 ms`** | `0.3219 mAP` (`coco-test`, 10) |
-| **`image_segmentation_v2`** | `mosaic_w8a8.aimodel` (`--no-symmetric`) | GPU (`b=1`) | `162.16 QPS` | `6.11 ms` / `6.17 ms` | `0.3110 mIoU` (`ade20k_tiny`, 30) |
-| **`super_resolution`** | `edsr_w8a8.aimodel` | GPU (`b=1`) | `20.09 QPS` | `52.81 ms` / `49.78 ms` | `33.82 dB` (`snusr_tiny`, 2) |
-| **`natural_language_processing`** | `mobilebert_w8a8.aimodel` | ANE (`b=1`) | `98.16 QPS` | `24.25 ms` / `10.19 ms` | `100.0000` (`squad_eval_tiny`, 10) |
+| Benchmark | CoreAI Throughput | CoreAI Mean / p90 | CoreAI Acc | CoreML Throughput | CoreML Mean / p90 | CoreML Acc | Ratio (CoreAI / CoreML) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`image_classification_v2`** | **`989.41 QPS`** | `0.97 ms` / `1.01 ms` | `82.00%` | `898.44 QPS` | `1.08 ms` / `1.11 ms` | `82.00%` | **1.10×** |
+| **`image_classification_offline_v2`** | **`1,220.77 Samples/s`** (`b=16`) | — | `80.00%` | `1,090.74 Samples/s` (`b=32`) | — | `80.00%` | **1.12×** |
+| **`object_detection`** | **`1,847.72 QPS`** | `0.51 ms` / `0.54 ms` | `0.3183 mAP` | `1,261.89 QPS` | `0.75 ms` / `0.79 ms` | `0.4597 mAP` | **1.46×** |
+| **`image_segmentation_v2`** | **`705.30 QPS`** | `1.39 ms` / `1.42 ms` | `0.3083 mIoU` | `391.30 QPS` | `2.31 ms` / `2.56 ms` | `0.3303 mIoU` | **1.80×** |
+| **`super_resolution`** | **`170.79 QPS`** | `5.30 ms` / `5.86 ms` | `33.84 dB` | `126.64 QPS` | `7.43 ms` / `7.90 ms` | `33.75 dB` | **1.35×** |
+| **`natural_language_processing`** | `185.11 QPS` | `5.36 ms` / `5.40 ms` | `100.0000`‡ | **`196.14 QPS`** | `5.03 ms` / `5.10 ms` | `100.0000` | 0.94× |
+
+*‡Tiny 10-sample `squad_eval_tiny` score. On full 100-QA `squad_eval_mini` (macOS CLI), CoreAI achieves **`94.1121` F1** vs CoreML's `92.6121` F1.*
 
 ### CoreAI ANE Reference Numbers (Previously Measured on M6)
 
-On macOS 27.3, ANE does **not** suffer from the iOS 27.3 per-query memory leak that forces `image_segmentation_v2` and `super_resolution` to default to `GPU` in [`cpp/backend_coreai/coreai_settings.pbtxt`](cpp/backend_coreai/coreai_settings.pbtxt):
+Before the iOS 27.3 `IOSurface` churn fix was implemented, `image_segmentation_v2` and `super_resolution` were also measured on macOS 27.3 M6 ANE (where memory pressure did not trigger Jetsam):
 
 | Benchmark | CoreAI ANE Throughput | CoreAI ANE Median | CoreAI ANE Accuracy | Ratio vs CoreML |
 | :--- | :---: | :---: | :---: | :---: |
@@ -55,9 +57,11 @@ From [`mobile_back_apple/cpp/backend_coreml/coreml_settings.pbtxt`](../mobile_ba
 
 * **`image_classification_v2`:** CoreAI ANE slightly edges out CoreML (`1,228.42` vs `1,162.23 QPS`, identical `82.00%` accuracy).
 * **`image_classification_offline_v2`:** Static batching scales cleanly on M6 ANE (`82.00%` accuracy across all): `b=4` `2,320.94 Samples/s`, `b=8` `2,557.30 Samples/s`, **`b=16` `2,862.04 Samples/s`** (**1.10×** CoreML `b=32` at `2,612.81 Samples/s`). `b=32` compiled offline to `h18g` (`17.6s`, `41 MB`) / `h19p` (`33.6s`, `40 MB`) but stalled during runtime loading/execution.
-* **`object_detection`:** By default, CoreAI runs the backbone + `fp16` box decode + per-anchor `max_scores` on ANE (3 outputs) and exact greedy per-class SSD NMS (`coreai_nms.h`, matching TFLite `use_regular_nms=True`) on CPU. This eliminates the `ANECCompileOffline` failure triggered by legacy in-graph `argsort`/Fast NMS, lifting macOS M4 ANE from `394.8 QPS` (`2.53 ms`) to **`1,343.59 QPS` (`0.74 ms` med)** and **iPhone 17 Pro ANE** from `443.39 QPS` (`7.52 ms` mean / `2.26 ms` p90) to **`1,125.23 QPS` (`0.82 ms` mean / `0.89 ms` p90)**. On the 10-image `coco-test` split, multi-class per-anchor NMS gives `0.3219 mAP` (`0.3224` on M4), matching TFLite's `0.31–0.34 mAP` range in `expected_accuracy.dart` and exact `0.9238` AP@0.5 parity (legacy `--in-graph-nms` took `argmax` per anchor, scoring `0.4577–0.4617 mAP` on `coco-test` due to fewer predicted classes). CoreML splits native `non_maximum_suppression` onto CPU while running the backbone on ANE (`1,723.67 QPS`, `0.2516 mAP` in the M6 table above).
-* **`image_segmentation_v2` & `super_resolution`:** Both default to `GPU` in `coreai_settings.pbtxt` to avoid the iOS 27.3 ANE per-query output-buffer memory leak. On macOS M6 ANE (without the leak), EDSR beats CoreML (`264.65` vs `194.45 QPS`, `3.63 ms` vs `4.94 ms`).
-* **`natural_language_processing`:** CoreAI lowers constant-weight `FULLY_CONNECTED` to `1×1` `ca.conv2d` in channel-first `[1, C, 1, M]` layout with fused 4-head attention `batch_matmul`, compiling all 24 layers into a **single ANE region** with zero `Code=4097` fallback errors (`5.33 ms` med, `93.7788` F1 on `squad_eval_mini` vs CoreML `4.20 ms` med, `92.6121` F1).
+* **`object_detection`:** By default, CoreAI runs the backbone + `fp16` box decode + per-anchor `max_scores` on ANE (3 outputs) and exact greedy per-class SSD NMS (`coreai_nms.h`, matching TFLite `use_regular_nms=True`) on CPU. This eliminates the `ANECCompileOffline` failure triggered by legacy in-graph `argsort`/Fast NMS, lifting **iPhone 17 Pro ANE** from `443.39 QPS` (legacy in-graph NMS) to `1,125.23 QPS` (`0.82 ms` mean) and — once `coreai_util.swift` honors `NDArrayDescriptor.preferredStrides` to eliminate temporary `IOSurface` copies — to **`1,847.72 QPS` (`0.51 ms` mean / `0.54 ms` p90)**. On the 10-image `coco-test` split, multi-class per-anchor NMS gives `0.3183–0.3224 mAP`, matching TFLite's `0.31–0.34 mAP` range in `expected_accuracy.dart` (legacy `--in-graph-nms` took `argmax` per anchor, scoring `0.4577–0.4617 mAP` on `coco-test`). CoreML splits native `non_maximum_suppression` onto CPU while running the backbone on ANE (`1,723.67 QPS`, `0.2516 mAP` in the M6 table above).
+* **`image_segmentation_v2` & `super_resolution`:** Both now default to **`ANE`** in `coreai_settings.pbtxt` after eliminating CoreAI 27.3's deferred-reclamation temporary `IOSurface` churn (see [`models/README.md`](models/README.md#ios-273-ane-memory-issue--fix)):
+  * **MOSAIC** replaces `ca.argmax` + `int32` output with a pure-ANE NCHW `argmax` quantized to `uint8` (`256 KB`), removing the `ANE → GPU` split (`16.00 MB/iter` → `0.0 MB/iter`) and lifting iPhone 17 Pro from `162.16 QPS` (GPU) to **`705.30 QPS`** (**4.35×**, `1.39 ms` mean, `0.3083 mIoU`).
+  * **EDSR** lowers `DEPTH_TO_SPACE` via a fixed `{0, 1}` stride-2 `ca.conv_transpose2d` (instead of a 6D transpose) into compact NCHW `[1, 3, 1080, 1920]` `int8` (`5.93 MB` vs `126.56 MB` 64-byte-padded NHWC) plus a NEON `vst3q_u8` NCHW→NHWC transpose in C++. This eliminates the `+126.56 MB/iter` stride-mismatch churn and lifts iPhone 17 Pro from `20.09 QPS` (GPU) → `107.68 QPS` (ANE, 6D transpose) → **`170.79 QPS`** (**8.50×** GPU, **1.35×** CoreML, `5.30 ms` mean, `33.84 dB`).
+* **`natural_language_processing`:** CoreAI lowers constant-weight `FULLY_CONNECTED` to `1×1` `ca.conv2d` in channel-first `[1, C, 1, M]` layout with fused 4-head attention `batch_matmul` and restricts `_emit_sym_qdq` to non-square 4D tensors (`skip_square_4d=not has_4d_input`). Skipping non-4D symmetric Q/DQ avoids CoreAI 27.3's `'anec.gain_offset_control' op failed to infer returned types` bug that previously pushed all 24 transformer layers into `GPU_region_1` (`37 KB` → `1,480 KB` ANE bitcode on `h18p`), lifting **iPhone 17 Pro** from `96.45 QPS` to **`185.11 QPS`** (**1.92×**, `5.36 ms` mean, **`0.94×` CoreML**) while keeping square `[1, 4, 384, 384]` attention matrices in FP16 for **`94.1121` F1** on `squad_eval_mini` (vs CoreML `92.6121` F1).
 
 ## Build & Layout
 

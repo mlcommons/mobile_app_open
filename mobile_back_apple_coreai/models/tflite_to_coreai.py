@@ -143,9 +143,20 @@ def _pick_quant_axis(
     return 0, dims[0]
 
 
-def _emit_sym_qdq(val_fp16: ca.func.Value, qinfo: dict | None) -> ca.func.Value:
+def _emit_sym_qdq(
+    val_fp16: ca.func.Value, qinfo: dict | None, skip_square_4d: bool = False
+) -> ca.func.Value:
     if qinfo is None:
         return val_fp16
+    shape = getattr(getattr(val_fp16, "type", None), "shape", None)
+    if shape is not None:
+        if len(shape) != 4:
+            # CoreAI 27.3 rejects non-4D symmetric Q/DQ with anec.gain_offset_control
+            # inference failures, pushing MobileBERT's 24 layers to GPU.
+            return _clamp_to_quant_range(val_fp16, qinfo)
+        if skip_square_4d and shape[2] == shape[3] and shape[2] > 1:
+            # Keep non-vision square 4D attention score/mask/softmax matrices in FP16.
+            return _clamp_to_quant_range(val_fp16, qinfo)
     val_fp16 = _clamp_to_quant_range(val_fp16, qinfo)
     ax, dim = _pick_quant_axis(val_fp16, prefer_last=False)
     sym_s = np.full((dim,), _symmetric_scale(qinfo), dtype=np.float16)
@@ -233,6 +244,7 @@ def convert_tflite_to_coreai(
     symmetric_w8a8: bool = True,
     batch_size: int = 1,
     in_graph_nms: bool = False,
+    nhwc_output: bool = False,
 ) -> None:
     model = tflite.Model.GetRootAsModel(tflite_path.read_bytes(), 0)
     sg = model.Subgraphs(0)
@@ -478,6 +490,7 @@ def convert_tflite_to_coreai(
                 env: dict[int, ca.func.Value] = {}
                 is_nchw: dict[int, bool] = {}
                 is_cf: dict[int, bool] = {}
+                skip_output_quant: set[int] = set()
 
                 for arg_idx, tid in enumerate(in_indices):
                     t = sg.Tensors(tid)
@@ -531,6 +544,9 @@ def convert_tflite_to_coreai(
                         [1, c, 1, m],
                     )
 
+                def emit_qdq(val_fp16: ca.func.Value, qinfo: dict | None) -> ca.func.Value:
+                    return _emit_sym_qdq(val_fp16, qinfo, skip_square_4d=not has_4d_input)
+
                 for oi in range(sg.OperatorsLength()):
                     if oi in skip_ops:
                         continue
@@ -544,7 +560,7 @@ def convert_tflite_to_coreai(
 
                     if op_name == "QUANTIZE":
                         src = get_val(in_ids[0])
-                        res = _emit_sym_qdq(src, out_q) if symmetric_w8a8 else src
+                        res = emit_qdq(src, out_q) if symmetric_w8a8 else src
                         env[out_ids[0]] = res
                         is_nchw[out_ids[0]] = is_nchw.get(in_ids[0], False)
                         is_cf[out_ids[0]] = is_cf.get(in_ids[0], False)
@@ -597,7 +613,7 @@ def convert_tflite_to_coreai(
                             b_fp16 = (b_arr.astype(np.float32) * b_q["scales"]).astype(np.float16)
                             y = ca.broadcasting_add(y, b_fp16.reshape(1, out_c, 1, 1))
                         y = _apply_activation(y, act_fn)
-                        y = _emit_sym_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
+                        y = emit_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
                         env[out_ids[0]] = y
                         is_nchw[out_ids[0]] = True
                         is_cf[out_ids[0]] = False
@@ -622,7 +638,7 @@ def convert_tflite_to_coreai(
                         y = ca.conv2d(x, w_avg, [s_h, s_w], [1, 1], c)
                         y = _apply_activation(y, opts.FusedActivationFunction())
                         if symmetric_w8a8:
-                            y = _emit_sym_qdq(y, out_q)
+                            y = emit_qdq(y, out_q)
                         env[out_ids[0]] = y
                         is_nchw[out_ids[0]] = True
                         is_cf[out_ids[0]] = False
@@ -655,14 +671,14 @@ def convert_tflite_to_coreai(
                                 y = ca.broadcasting_add(to_std(in_ids[0]), to_std(in_ids[1]))
                                 out_cf = False
                             y = _apply_activation(y, opts.FusedActivationFunction())
-                            y = _emit_sym_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
+                            y = emit_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
                             env[out_ids[0]] = y
                             is_cf[out_ids[0]] = out_cf
                             is_nchw[out_ids[0]] = False
                         else:
                             y = ca.broadcasting_add(get_val(in_ids[0]), get_val(in_ids[1]))
                             y = _apply_activation(y, opts.FusedActivationFunction())
-                            y = _emit_sym_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
+                            y = emit_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
                             env[out_ids[0]] = y
                             is_nchw[out_ids[0]] = is_nchw.get(in_ids[0], False) or is_nchw.get(in_ids[1], False)
                             is_cf[out_ids[0]] = False
@@ -670,7 +686,7 @@ def convert_tflite_to_coreai(
                     elif op_name == "RELU":
                         y = ca.relu(to_std(in_ids[0]))
                         if symmetric_w8a8:
-                            y = _emit_sym_qdq(y, out_q)
+                            y = emit_qdq(y, out_q)
                         env[out_ids[0]] = y
                         is_nchw[out_ids[0]] = is_nchw.get(in_ids[0], False)
                         is_cf[out_ids[0]] = False
@@ -678,7 +694,7 @@ def convert_tflite_to_coreai(
                     elif op_name == "MINIMUM":
                         y = ca.broadcasting_minimum(to_std(in_ids[0]), to_std(in_ids[1]))
                         if symmetric_w8a8:
-                            y = _emit_sym_qdq(y, out_q)
+                            y = emit_qdq(y, out_q)
                         env[out_ids[0]] = y
                         is_nchw[out_ids[0]] = is_nchw.get(in_ids[0], False) or is_nchw.get(in_ids[1], False)
                         is_cf[out_ids[0]] = False
@@ -696,7 +712,7 @@ def convert_tflite_to_coreai(
                         if not opts.KeepDims():
                             y = ca.reshape(y, list(_nhwc_to_nchw_shape(shapes_nhwc[out_ids[0]])))
                         if symmetric_w8a8:
-                            y = _emit_sym_qdq(y, out_q)
+                            y = emit_qdq(y, out_q)
                         env[out_ids[0]] = y
                         is_nchw[out_ids[0]] = bool(
                             opts.KeepDims() and len(shapes_nhwc[out_ids[0]]) == 4
@@ -734,7 +750,7 @@ def convert_tflite_to_coreai(
                                     b_fp16 = (b_arr.astype(np.float32) * b_q["scales"]).astype(np.float16)
                                     y = ca.broadcasting_add(y, b_fp16.reshape(1, out_dim, 1, 1))
                                 y = _apply_activation(y, opts.FusedActivationFunction())
-                                y = _emit_sym_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
+                                y = emit_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
                                 env[out_ids[0]] = ca.reshape(y, shapes_nhwc[out_ids[0]])
                                 is_cf[out_ids[0]] = False
                                 is_nchw[out_ids[0]] = False
@@ -745,7 +761,7 @@ def convert_tflite_to_coreai(
                                     b_fp16 = (b_arr.astype(np.float32) * b_q["scales"]).astype(np.float16)
                                     y = ca.broadcasting_add(y, b_fp16.reshape(1, out_dim, 1, 1))
                                 y = _apply_activation(y, opts.FusedActivationFunction())
-                                y = _emit_sym_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
+                                y = emit_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
                                 env[out_ids[0]] = y
                                 is_cf[out_ids[0]] = True
                                 is_nchw[out_ids[0]] = False
@@ -763,7 +779,7 @@ def convert_tflite_to_coreai(
                                 b_fp16 = (b_arr.astype(np.float32) * b_q["scales"]).astype(np.float16)
                                 y = ca.broadcasting_add(y, b_fp16.reshape(1, out_dim))
                             y = _apply_activation(y, opts.FusedActivationFunction())
-                            y = _emit_sym_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
+                            y = emit_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
                             env[out_ids[0]] = y
                             is_cf[out_ids[0]] = False
                             is_nchw[out_ids[0]] = False
@@ -775,7 +791,7 @@ def convert_tflite_to_coreai(
                             shapes_nhwc[out_ids[0]],
                         )
                         if symmetric_w8a8:
-                            y = _emit_sym_qdq(y, out_q)
+                            y = emit_qdq(y, out_q)
                         env[out_ids[0]] = y
                         is_cf[out_ids[0]] = False
                         is_nchw[out_ids[0]] = False
@@ -791,7 +807,7 @@ def convert_tflite_to_coreai(
                         y = ca.concat(axis, [to_std(tid) for tid in in_ids])
                         y = _apply_activation(y, opts.FusedActivationFunction())
                         if symmetric_w8a8:
-                            y = _emit_sym_qdq(y, out_q)
+                            y = emit_qdq(y, out_q)
                         env[out_ids[0]] = y
                         is_nchw[out_ids[0]] = nchw_in
                         is_cf[out_ids[0]] = False
@@ -859,7 +875,7 @@ def convert_tflite_to_coreai(
                                 "linear",
                             )
                         if symmetric_w8a8:
-                            y = _emit_sym_qdq(y, out_q)
+                            y = emit_qdq(y, out_q)
                         env[out_ids[0]] = y
                         is_nchw[out_ids[0]] = True
                         is_cf[out_ids[0]] = False
@@ -871,25 +887,37 @@ def convert_tflite_to_coreai(
                         n, h, w, c_in = shapes_nhwc[in_ids[0]]
                         c_out = c_in // (bs * bs)
                         x = get_val(in_ids[0])
-                        x5 = ca.reshape(x, [n, bs, bs, c_out, h, w])
-                        if out_ids[0] in out_set:
-                            # Direct NCHW [n, bs, bs, c_out, h, w] -> NHWC [n, h*bs, w*bs, c_out]
-                            # avoids a second full-resolution NCHW->NHWC transpose at graph output.
+                        if out_ids[0] in out_set and nhwc_output:
+                            # Legacy direct NCHW [n, bs, bs, c_out, h, w] -> NHWC [n, h*bs, w*bs, c_out].
+                            x5 = ca.reshape(x, [n, bs, bs, c_out, h, w])
                             xt = ca.transpose(x5, np.array([0, 4, 1, 5, 2, 3], dtype=np.uint32))
                             y = ca.reshape(xt, [n, h * bs, w * bs, c_out])
                             if symmetric_w8a8:
-                                y = _emit_sym_qdq(y, out_q)
+                                y = emit_qdq(y, out_q)
                             env[out_ids[0]] = y
                             is_nchw[out_ids[0]] = False
                             is_cf[out_ids[0]] = False
                         else:
-                            # NCHW [n, c_in, h, w] -> [n, bs, bs, c_out, h, w] -> transpose [0, 3, 4, 1, 5, 2] -> [n, c_out, h*bs, w*bs]
-                            xt = ca.transpose(x5, np.array([0, 3, 4, 1, 5, 2], dtype=np.uint32))
-                            y = ca.reshape(xt, [n, c_out, h * bs, w * bs])
+                            # Lower DEPTH_TO_SPACE via a fixed {0, 1} stride-bs conv_transpose2d in NCHW
+                            # instead of a 6D transpose (61.8 ms -> 0.36 ms on M4 ANE, compact 5.93 MiB output).
+                            w_ct = np.zeros((c_in, c_out, bs, bs), dtype=np.float16)
+                            for dy in range(bs):
+                                for dx in range(bs):
+                                    for c_i in range(c_out):
+                                        w_ct[(dy * bs + dx) * c_out + c_i, c_i, dy, dx] = 1.0
+                            y = ca.conv_transpose2d(
+                                x,
+                                ca.constant.constant(w_ct),
+                                np.array([bs, bs], dtype=np.uint32),
+                                np.array([0, 0], dtype=np.uint32),
+                                np.array([1, 1], dtype=np.uint32),
+                                np.array([0, 0], dtype=np.uint32),
+                                np.array(1, dtype=np.uint32),
+                            )
                             if symmetric_w8a8:
-                                y = _emit_sym_qdq(y, out_q)
+                                y = emit_qdq(y, out_q)
                             env[out_ids[0]] = y
-                            is_nchw[out_ids[0]] = True
+                            is_nchw[out_ids[0]] = out_ids[0] not in out_set
                             is_cf[out_ids[0]] = False
 
                     elif op_name == "ARG_MAX":
@@ -897,17 +925,52 @@ def convert_tflite_to_coreai(
                         in_shape = shapes_nhwc[in_ids[0]]
                         axis = _normalize_axis(int(np.atleast_1d(axis_arr)[0]), len(in_shape))
                         x_arg = get_val(in_ids[0])
-                        if len(in_shape) == 4 and axis == 3:
+                        if (
+                            len(in_shape) == 4
+                            and axis == 3
+                            and is_nchw.get(in_ids[0], False)
+                            and out_ids[0] in out_set
+                            and in_shape[3] <= 255
+                        ):
+                            # Pure-ANE NCHW exact first-index argmax quantized to uint8 avoids
+                            # ANE->GPU partition splits and per-query intermediate IOSurface churn.
+                            n, h, w, c = in_shape
+                            m = ca.reshape(ca.reduce_max(x_arg, [1]), [n, 1, h, w])
+                            eq = ca.cast(ca.broadcasting_equal(x_arg, m), ca.float16)
+                            rev_idx = ca.constant.constant(
+                                np.arange(c, 0, -1, dtype=np.float16).reshape(1, c, 1, 1)
+                            )
+                            best = ca.reshape(
+                                ca.reduce_max(ca.broadcasting_mul(eq, rev_idx), [1]),
+                                [n, 1, h, w],
+                            )
+                            idx = ca.broadcasting_sub(np.float16(c), best)
+                            ax, dim = _pick_quant_axis(idx, prefer_last=True)
+                            y = ca.quantize(
+                                idx,
+                                np.ones((dim,), dtype=np.float16),
+                                np.zeros((dim,), dtype=np.uint8),
+                                np.zeros((dim,), dtype=np.float16),
+                                ax,
+                            )
+                            env[out_ids[0]] = y
+                            is_nchw[out_ids[0]] = False
+                            is_cf[out_ids[0]] = False
+                            skip_output_quant.add(out_ids[0])
+                        elif len(in_shape) == 4 and axis == 3:
                             x_arg = ca.transpose(x_arg, np.array([0, 2, 3, 1], dtype=np.uint32))
                             y = ca.argmax(x_arg, 3)
                             y = ca.reshape(y, shapes_nhwc[out_ids[0]])
+                            env[out_ids[0]] = ca.cast(y, _CA_DTYPE[out_t.Type()])
+                            is_nchw[out_ids[0]] = False
+                            is_cf[out_ids[0]] = False
                         else:
                             if len(in_shape) == 4:
                                 axis = _NHWC_TO_NCHW_AXIS[axis]
                             y = ca.argmax(x_arg, axis)
-                        env[out_ids[0]] = ca.cast(y, _CA_DTYPE[out_t.Type()])
-                        is_nchw[out_ids[0]] = False
-                        is_cf[out_ids[0]] = False
+                            env[out_ids[0]] = ca.cast(y, _CA_DTYPE[out_t.Type()])
+                            is_nchw[out_ids[0]] = False
+                            is_cf[out_ids[0]] = False
 
                     elif op_name == "SOFTMAX":
                         y = ca.softmax(to_std(in_ids[0]), -1)
@@ -918,7 +981,7 @@ def convert_tflite_to_coreai(
                     elif op_name == "LOGISTIC":
                         y = ca.sigmoid(to_std(in_ids[0]))
                         if symmetric_w8a8:
-                            y = _emit_sym_qdq(y, out_q)
+                            y = emit_qdq(y, out_q)
                         env[out_ids[0]] = y
                         is_nchw[out_ids[0]] = is_nchw.get(in_ids[0], False)
                         is_cf[out_ids[0]] = False
@@ -1015,14 +1078,14 @@ def convert_tflite_to_coreai(
                                 y = ca.broadcasting_mul(to_std(in_ids[0]), to_std(in_ids[1]))
                                 out_cf = False
                             y = _apply_activation(y, opts.FusedActivationFunction())
-                            y = _emit_sym_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
+                            y = emit_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
                             env[out_ids[0]] = y
                             is_cf[out_ids[0]] = out_cf
                             is_nchw[out_ids[0]] = False
                         else:
                             y = ca.broadcasting_mul(get_val(in_ids[0]), get_val(in_ids[1]))
                             y = _apply_activation(y, opts.FusedActivationFunction())
-                            y = _emit_sym_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
+                            y = emit_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
                             env[out_ids[0]] = y
                             is_nchw[out_ids[0]] = is_nchw.get(in_ids[0], False) or is_nchw.get(in_ids[1], False)
                             is_cf[out_ids[0]] = False
@@ -1032,14 +1095,14 @@ def convert_tflite_to_coreai(
                         opts.Init(op.BuiltinOptions().Bytes, op.BuiltinOptions().Pos)
                         y = ca.broadcasting_sub(to_std(in_ids[0]), to_std(in_ids[1]))
                         y = _apply_activation(y, opts.FusedActivationFunction())
-                        y = _emit_sym_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
+                        y = emit_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
                         env[out_ids[0]] = y
                         is_nchw[out_ids[0]] = is_nchw.get(in_ids[0], False)
                         is_cf[out_ids[0]] = False
 
                     elif op_name == "MAXIMUM":
                         y = ca.broadcasting_maximum(to_std(in_ids[0]), to_std(in_ids[1]))
-                        y = _emit_sym_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
+                        y = emit_qdq(y, out_q) if symmetric_w8a8 else _clamp_to_quant_range(y, out_q)
                         env[out_ids[0]] = y
                         is_nchw[out_ids[0]] = is_nchw.get(in_ids[0], False)
                         is_cf[out_ids[0]] = False
@@ -1366,7 +1429,8 @@ def convert_tflite_to_coreai(
                     ov = to_std(oid) if is_cf.get(oid, False) else env[oid]
                     if is_nchw.get(oid, False) and len(shapes_nhwc[oid]) == 4:
                         ov = ca.transpose(ov, np.array([0, 2, 3, 1], dtype=np.uint32))
-                    ov = _quantize_output(ov, _get_tensor_quant(out_t), out_t.Type())
+                    if oid not in skip_output_quant:
+                        ov = _quantize_output(ov, _get_tensor_quant(out_t), out_t.Type())
                     name = "output" if len(out_indices) == 1 else f"output_{i}"
                     out_dict[name] = _ops.unwrap_value(ov)
             graph_op.set_outputs_spec_from_dict(out_dict)
@@ -1401,6 +1465,11 @@ def main() -> None:
         action="store_true",
         help="Keep legacy in-graph Fast NMS for TFLite_Detection_PostProcess instead of 3-output ANE decode + C++ NMS",
     )
+    parser.add_argument(
+        "--nhwc-output",
+        action="store_true",
+        help="Keep legacy NHWC output for DEPTH_TO_SPACE graph outputs instead of compact NCHW",
+    )
     args = parser.parse_args()
     convert_tflite_to_coreai(
         args.input_tflite,
@@ -1408,6 +1477,7 @@ def main() -> None:
         symmetric_w8a8=not args.no_symmetric,
         batch_size=args.batch_size,
         in_graph_nms=args.in_graph_nms,
+        nhwc_output=args.nhwc_output,
     )
 
 
