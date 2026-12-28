@@ -109,7 +109,9 @@ bool canRunBenchmark(WidgetTester tester, String benchmarkId) {
   if (benchmark == null) return false;
   final selectedLib = benchmark.selectedBackend.info.libName;
   if (benchmarkId == 'stable_diffusion') {
-    return selectedLib == BackendId.qti || selectedLib == BackendId.apple;
+    return selectedLib == BackendId.qti ||
+        selectedLib == BackendId.apple ||
+        selectedLib == BackendId.appleCoreAI;
   }
   // The TFLite fallback is now offered alongside vendor backends, so
   // benchmarks the vendor backend lacks appear defaulting to TFLite.

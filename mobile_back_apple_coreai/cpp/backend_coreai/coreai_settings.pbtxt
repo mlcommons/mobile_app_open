@@ -212,3 +212,42 @@ benchmark_setting {
   }
   delegate_selected: "ANE"
 }
+
+benchmark_setting {
+  benchmark_id: "stable_diffusion"
+  framework: "Core AI"
+  custom_setting {
+    id: "pipeline"
+    value: "StableDiffusionPipeline"
+  }
+  custom_setting {
+    id: "text_encoder_filename"
+    value: "text_encoder.aimodel"
+  }
+  custom_setting {
+    id: "diffusion_model_filename"
+    value: "unet_w8.aimodel"
+  }
+  custom_setting {
+    id: "decoder_filename"
+    value: "vae_decoder.aimodel"
+  }
+  delegate_choice: {
+    delegate_name: "ANE"
+    accelerator_name: "ane"
+    accelerator_desc: "Apple Neural Engine"
+    model_file: {
+      model_path: "local:///coreai/stable_diffusion/text_encoder.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+    model_file: {
+      model_path: "local:///coreai/stable_diffusion/unet_w8.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+    model_file: {
+      model_path: "local:///coreai/stable_diffusion/vae_decoder.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+  }
+  delegate_selected: "ANE"
+}

@@ -43,6 +43,7 @@ apple_xcframework(
 objc_library(
     name = "apple_frameworks",
     sdk_frameworks = [
+        "Accelerate",
         "CoreAI",
         "IOSurface",
     ],
@@ -51,6 +52,7 @@ objc_library(
 swift_library(
     name = "coreai_util",
     srcs = [
+        "coreai_stable_diffusion.swift",
         "coreai_util.swift",
     ],
     copts = [

@@ -1,8 +1,8 @@
 # CoreAI Model Conversion
 
-This folder contains [`tflite_to_coreai.py`](tflite_to_coreai.py), which converts quantized `INT8`/`UINT8` `.tflite` models directly into Apple CoreAI `.aimodel` bundles using Apple's `coreai.authoring` API.
-
-It does **not** depend on TensorFlow or `ai_edge_litert`; it parses the TFLite FlatBuffer directly with `tflite` and emits CoreAI MLIR.
+This folder contains:
+* [`tflite_to_coreai.py`](tflite_to_coreai.py): converts quantized `INT8`/`UINT8` `.tflite` models directly into Apple CoreAI `.aimodel` bundles using `coreai.authoring`. It does **not** depend on TensorFlow or `ai_edge_litert`; it parses the TFLite FlatBuffer directly with `tflite` and emits CoreAI MLIR.
+* [`mlpackage_to_coreai.py`](mlpackage_to_coreai.py): converts Core ML MLProgram (`.mlpackage`) models (such as Stable Diffusion 1.5's `text_encoder`, `unet_w8`, and `vae_decoder`) directly into `.aimodel` bundles via `coremltools` (`skip_model_load=True`) + `coreai.authoring`, preserving INT8 affine and LUT weight compression.
 
 ## Setup
 
@@ -177,6 +177,36 @@ for model in \
     --source "$OUT/$model" \
     --destination "Documents/coreai/$model"
 done
+```
+
+## Stable Diffusion 1.5 (`.mlpackage → .aimodel`)
+
+[`mlpackage_to_coreai.py`](mlpackage_to_coreai.py) extracts the MIL IR from Core ML `.mlpackage` bundles (`coremltools` with `skip_model_load=True`) and lowers it directly to `coreai.authoring`.
+
+```shell
+SD_SRC=/tmp/sd_mlpackages
+SD_OUT=/tmp/coreai_models/stable_diffusion
+mkdir -p "$SD_SRC" "$SD_OUT"
+
+for name in text_encoder unet_w8 vae_decoder; do
+  curl -fL -o "$SD_SRC/${name}.mlpackage.zip" \
+    "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/${name}.mlpackage.zip"
+  unzip -q -o "$SD_SRC/${name}.mlpackage.zip" -d "$SD_SRC"
+  python3 mobile_back_apple_coreai/models/mlpackage_to_coreai.py \
+    "$SD_SRC/${name}.mlpackage" \
+    "$SD_OUT/${name}.aimodel"
+done
+```
+
+To stage Stable Diffusion on iOS:
+
+```shell
+xcrun devicectl device copy to \
+  --device <DEVICE_UDID> \
+  --domain-type appDataContainer \
+  --domain-identifier <BUNDLE_ID> \
+  --source "$SD_OUT" \
+  --destination "Documents/coreai/stable_diffusion"
 ```
 
 ### iOS 27.3 ANE Memory Issue & Fix

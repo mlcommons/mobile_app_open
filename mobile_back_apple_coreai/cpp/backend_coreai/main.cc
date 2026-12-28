@@ -18,6 +18,7 @@ limitations under the License.
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -59,7 +60,24 @@ struct CoreAIBackendData {
   std::vector<uint16_t> emb_seg_pos_buf;
   std::vector<uint16_t> emb_mask_mul_buf;
   std::vector<uint16_t> emb_mask_add_buf;
+  bool isStableDiffusion = false;
+  CoreAIStableDiffusion* sdPipeline{nil};
+  int sdSeed = 0;
+  std::vector<int32_t> sdInputIds;
 };
+
+constexpr int kSdSequenceLength = 77;
+constexpr int kSdLatentCount = 4 * 64 * 64;
+constexpr int kSdOutputCount = 512 * 512 * 3;
+
+static std::vector<float> GetNormal(unsigned numbers, unsigned seed) {
+  std::default_random_engine generator(seed);
+  std::normal_distribution<float> distribution(0.0f, 1.0f);
+  std::vector<float> d;
+  d.reserve(numbers);
+  for (unsigned i = 0; i < numbers; i++) d.push_back(distribution(generator));
+  return d;
+}
 
 static inline mlperf_data_t::Type CoreAIDataType2MLPerfDataType(int32_t code) {
   switch (code) {
@@ -141,6 +159,54 @@ mlperf_backend_ptr_t mlperf_backend_create(
       [NSString stringWithUTF8String:(configs && configs->accelerator
                                           ? configs->accelerator
                                           : "ane")];
+
+  std::string pipeline = configs ? mlperf::mobile::GetConfigValue(
+                                       configs, "pipeline", std::string(""))
+                                 : std::string("");
+  if (pipeline == "StableDiffusionPipeline") {
+    backend_data->isStableDiffusion = true;
+    backend_data->sdSeed =
+        mlperf::mobile::GetConfigValue(configs, "stable_diffusion_seed", 0);
+    int numSteps = mlperf::mobile::GetConfigValue(
+        configs, "stable_diffusion_num_steps", 0);
+    std::string textEncoder = mlperf::mobile::GetConfigValue(
+        configs, "text_encoder_filename", std::string(""));
+    std::string unet = mlperf::mobile::GetConfigValue(
+        configs, "diffusion_model_filename", std::string(""));
+    std::string decoder = mlperf::mobile::GetConfigValue(
+        configs, "decoder_filename", std::string(""));
+    if (backend_data->sdSeed == 0 || numSteps == 0 || textEncoder.empty() ||
+        unet.empty() || decoder.empty()) {
+      LOG(ERROR) << "Missing Stable Diffusion settings";
+      delete backend_data;
+      return nullptr;
+    }
+    NSError* sdError = nil;
+    CoreAIStableDiffusion* sd = [[CoreAIStableDiffusion alloc]
+        initWithDirectory:nsModelPath
+          textEncoderName:[NSString stringWithUTF8String:textEncoder.c_str()]
+                 unetName:[NSString stringWithUTF8String:unet.c_str()]
+              decoderName:[NSString stringWithUTF8String:decoder.c_str()]
+          acceleratorName:nsAccel
+                 numSteps:numSteps
+                    error:&sdError];
+    if (!sd || sdError) {
+      LOG(ERROR) << "Cannot create CoreAIStableDiffusion: "
+                 << (sdError ? sdError.localizedDescription.UTF8String
+                             : "unknown");
+      delete backend_data;
+      return nullptr;
+    }
+    backend_data->sdPipeline = sd;
+    NSString* accel = [sd getAccelerator];
+    backend_data->accelerator = accel ? accel.UTF8String : "CoreAI";
+    backend_data->sdInputIds.assign(kSdSequenceLength, 0);
+    backendExists = true;
+    LOG(INFO) << "CoreAI Stable Diffusion accelerator: "
+              << backend_data->accelerator;
+    return backend_data;
+  }
+
   CoreAIExecutor* executor =
       [[CoreAIExecutor alloc] initWithModelPath:nsModelPath
                                       batchSize:batch_size
@@ -274,6 +340,7 @@ void mlperf_backend_delete(mlperf_backend_ptr_t backend_ptr) {
   if (!backend_ptr) return;
   CoreAIBackendData* backend_data = (CoreAIBackendData*)backend_ptr;
   backend_data->executor = nil;
+  backend_data->sdPipeline = nil;
   delete backend_data;
   backendExists = false;
 }
@@ -284,6 +351,15 @@ mlperf_status_t mlperf_backend_issue_query(mlperf_backend_ptr_t backend_ptr,
   (void)callback;
   (void)context;
   CoreAIBackendData* backend_data = (CoreAIBackendData*)backend_ptr;
+  if (backend_data->isStableDiffusion) {
+    std::vector<float> noise = GetNormal(kSdLatentCount, backend_data->sdSeed);
+    if ([backend_data->sdPipeline
+            generateWithInputIds:backend_data->sdInputIds.data()
+                           noise:noise.data()]) {
+      return MLPERF_SUCCESS;
+    }
+    return MLPERF_FAILURE;
+  }
   if (![backend_data->executor issueQueries]) return MLPERF_FAILURE;
   if (backend_data->ssd_nms_enabled) {
     const size_t m = static_cast<size_t>(backend_data->nms_cfg.max_detections);
@@ -339,12 +415,14 @@ mlperf_status_t mlperf_backend_issue_query(mlperf_backend_ptr_t backend_ptr,
 
 mlperf_status_t mlperf_backend_flush_queries(mlperf_backend_ptr_t backend_ptr) {
   CoreAIBackendData* backend_data = (CoreAIBackendData*)backend_ptr;
+  if (backend_data->isStableDiffusion) return MLPERF_SUCCESS;
   if ([backend_data->executor flushQueries]) return MLPERF_SUCCESS;
   return MLPERF_FAILURE;
 }
 
 int32_t mlperf_backend_get_input_count(mlperf_backend_ptr_t backend_ptr) {
   CoreAIBackendData* backend_data = (CoreAIBackendData*)backend_ptr;
+  if (backend_data->isStableDiffusion) return 1;
   if (backend_data->cpu_embeddings_enabled) return 3;
   return [backend_data->executor getInputCount];
 }
@@ -353,6 +431,11 @@ mlperf_data_t mlperf_backend_get_input_type(mlperf_backend_ptr_t backend_ptr,
                                             int32_t i) {
   mlperf_data_t data;
   CoreAIBackendData* backend_data = (CoreAIBackendData*)backend_ptr;
+  if (backend_data->isStableDiffusion) {
+    data.type = mlperf_data_t::Int32;
+    data.size = kSdSequenceLength;
+    return data;
+  }
   if (backend_data->cpu_embeddings_enabled) {
     if (i >= 0 && i < 3) {
       data.type = mlperf_data_t::Int32;
@@ -373,6 +456,12 @@ mlperf_status_t mlperf_backend_set_input(mlperf_backend_ptr_t backend_ptr,
                                          int32_t batch_index, int32_t i,
                                          void* data) {
   CoreAIBackendData* backend_data = (CoreAIBackendData*)backend_ptr;
+  if (backend_data->isStableDiffusion) {
+    if (!data || i != 0) return MLPERF_FAILURE;
+    std::memcpy(backend_data->sdInputIds.data(), data,
+                kSdSequenceLength * sizeof(int32_t));
+    return MLPERF_SUCCESS;
+  }
   if (backend_data->cpu_embeddings_enabled) {
     if (!data) return MLPERF_FAILURE;
     const auto* ids = static_cast<const int32_t*>(data);
@@ -420,6 +509,7 @@ mlperf_status_t mlperf_backend_set_input(mlperf_backend_ptr_t backend_ptr,
 
 int32_t mlperf_backend_get_output_count(mlperf_backend_ptr_t backend_ptr) {
   CoreAIBackendData* backend_data = (CoreAIBackendData*)backend_ptr;
+  if (backend_data->isStableDiffusion) return 1;
   if (backend_data->ssd_nms_enabled) return 4;
   return [backend_data->executor getOutputCount];
 }
@@ -428,6 +518,11 @@ mlperf_data_t mlperf_backend_get_output_type(mlperf_backend_ptr_t backend_ptr,
                                              int32_t i) {
   mlperf_data_t data;
   CoreAIBackendData* backend_data = (CoreAIBackendData*)backend_ptr;
+  if (backend_data->isStableDiffusion) {
+    data.type = mlperf_data_t::Float32;
+    data.size = kSdOutputCount;
+    return data;
+  }
   if (backend_data->ssd_nms_enabled) {
     data.type = mlperf_data_t::Float32;
     const int64_t m = backend_data->nms_cfg.max_detections;
@@ -458,6 +553,11 @@ mlperf_status_t mlperf_backend_get_output(mlperf_backend_ptr_t backend_ptr,
                                           uint32_t batch_index, int32_t i,
                                           void** data) {
   CoreAIBackendData* backend_data = (CoreAIBackendData*)backend_ptr;
+  if (backend_data->isStableDiffusion) {
+    if (!data || i != 0) return MLPERF_FAILURE;
+    *data = [backend_data->sdPipeline getOutputData];
+    return MLPERF_SUCCESS;
+  }
   if (backend_data->ssd_nms_enabled) {
     if (!data || static_cast<int32_t>(batch_index) >= backend_data->batch_size)
       return MLPERF_FAILURE;

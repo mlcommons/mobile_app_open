@@ -2,7 +2,7 @@
 
 Native Apple CoreAI backend (`WITH_COREAI=1`, `libcoreaibackend`) for MLPerf Mobile on **iOS 27.0+** and **macOS 27.0+**.
 
-For direct `.tflite → .aimodel` model conversion instructions, lowering details, and iOS staging steps, see [`models/README.md`](models/README.md).
+For direct `.tflite → .aimodel` and `.mlpackage → .aimodel` model conversion instructions, lowering details, and iOS staging steps, see [`models/README.md`](models/README.md).
 
 ## Apple M6 Performance: CoreAI vs CoreML
 
@@ -16,6 +16,7 @@ Measured on **Apple M6** (`macOS 27.3.1`, Build `26C91`) using the MLPerf Mobile
 | **`image_segmentation_v2`** | `mosaic_w8a8.aimodel` | ANE | **875.94 QPS** | `1.08 ms` / `1.13 ms` | `0.3083 mIoU`† | 553.20 QPS | `1.73 ms` / `1.74 ms` | `0.3303 mIoU` | **1.58×** |
 | **`super_resolution`** | `edsr_w8a8.aimodel` | ANE | **474.52 QPS** | `2.02 ms` / `2.09 ms` | `33.84 dB` | 194.45 QPS | `4.94 ms` / `4.95 ms` | `33.75 dB` | **2.44×** |
 | **`natural_language_processing`** | `mobilebert_w8a8.aimodel` | ANE | **328.05 QPS** | `3.03 ms` / `3.08 ms` | `92.1121` F1 | 237.78 QPS | `4.20 ms` / `4.22 ms` | `92.6121` F1 | **1.38×** |
+| **`stable_diffusion`** | `text_encoder`, `unet_w8`, `vae_decoder.aimodel` | ANE | **0.26 QPS** | `3,810.33 ms` / `3,834.13 ms` | `0.1505` CLIP | 0.20 QPS | `4,986.95 ms` / `11,883.36 ms` | — | **1.31×** (50th%) |
 
 *†Recorded with symmetric W8A8 MOSAIC (`pure-ANE argmax -> uint8`); re-exporting with `--no-symmetric` (W8A16) achieves `0.3110–0.3111 mIoU` (see [`models/README.md`](models/README.md#3-mosaic-resize_bilinear--arg_max)).*
 
@@ -86,6 +87,7 @@ From [`mobile_back_apple/cpp/backend_coreml/coreml_settings.pbtxt`](../mobile_ba
   * **MOSAIC** replaces `ca.argmax` + `int32` output with a pure-ANE NCHW `argmax` quantized to `uint8` (`256 KB`), removing the `ANE → GPU` split (`16.00 MB/iter` → `0.0 MB/iter`) and lifting iPhone 17 Pro from `162.16 QPS` (GPU) to **`705.30 QPS`** (**4.35×**, `1.39 ms` mean, `0.3083 mIoU`).
   * **EDSR** lowers `DEPTH_TO_SPACE` via a fixed `{0, 1}` stride-2 `ca.conv_transpose2d` (instead of a 6D transpose) into compact NCHW `[1, 3, 1080, 1920]` `int8` (`5.93 MB` vs `126.56 MB` 64-byte-padded NHWC) plus a NEON `vst3q_u8` NCHW→NHWC transpose in C++. This eliminates the `+126.56 MB/iter` stride-mismatch churn and lifts iPhone 17 Pro from `20.09 QPS` (GPU) → `107.68 QPS` (ANE, 6D transpose) → **`170.79 QPS`** (**8.50×** GPU, **1.35×** CoreML, `5.30 ms` mean, `33.84 dB`).
 * **`natural_language_processing`:** CoreAI lowers constant-weight `FULLY_CONNECTED` to `1×1` `ca.conv2d` in channel-first `[1, C, 1, M]` layout with fused 4-head attention `batch_matmul`, restricts `_emit_sym_qdq` to non-square 4D tensors (`skip_square_4d=not has_4d_input`), and moves MobileBERT's embedding `GATHER`s, trigram slicing/concat, position-embedding add, and `input_mask` prep onto CPU (`coreai_embeddings.h`, reading `cpu_embeddings.bin` bundled inside `mobilebert_w8a8.aimodel`). Eliminating the remaining `GPU_region_0` yields a single pure-ANE binary (`GPU_region = False`, `mps.fullyPlacedOnANE = True`, `mps.noGPUActivity = True` on both `h18p` and `h19p`), lifting **iPhone 17 Pro** from `96.45 QPS` → `185.11 QPS` → **`219.75 QPS`** (`4.47 ms` mean / `4.55 ms` p90, **1.12×** CoreML's `196.14 QPS`). CoreAI now beats CoreML on **all 6 of 6 benchmarks** on both iPhone 16 Pro and iPhone 17 Pro.
+* **`stable_diffusion`:** [`mlpackage_to_coreai.py`](models/mlpackage_to_coreai.py) lowers Core ML's `text_encoder`, `unet_w8`, and `vae_decoder` `.mlpackage` graphs directly to `coreai.authoring` `.aimodel` bundles (`GPU_region = False`, `fullyPlacedOnANE = True` for `unet_w8` and `vae_decoder` on `h18p`). [`coreai_stable_diffusion.swift`](cpp/backend_coreai/coreai_stable_diffusion.swift) runs 20-step DDIM (`seed=633994880`, CFG `7.5`) using persistent `IOSurface`-backed `SDTensorBuffer`s honoring `preferredStrides` / `minimumByteCount` and `vImage` fp32↔fp16 conversion. On **Apple M6 ANE**, Stable Diffusion runs at **`3,815.0 ms` mean** (`3,810.3 ms` 50th% / `3,834.1 ms` 90th%, **1.31×** CoreML `CPU & ANE`'s `4,987.0 ms` 50th% / `6,370.6 ms` mean) with **`0.1505` CLIP accuracy** on the 150-sample `coco_gen_test` split. On **iPhone 17 Pro ANE** (`iOS 27.3.1` Release integration test), it runs at **`7.222 s` mean** (`6.932 s` min / `7.158 s` 50th% / `7.732 s` 90th%, `0.1293 QPS`) with identical **`0.1505` CLIP accuracy** (`150` samples).
 
 ## Build & Layout
 
@@ -99,11 +101,14 @@ mobile_back_apple_coreai/
 │   ├── coreai_embeddings.h
 │   ├── coreai_nms.h
 │   ├── coreai_settings.pbtxt
+│   ├── coreai_stable_diffusion.swift
 │   ├── coreai_transpose.h
 │   ├── coreai_util.swift
 │   └── main.cc
 └── models/
     ├── README.md
+    ├── mlpackage_to_coreai.py
+    ├── test_mlpackage_to_coreai.py
     ├── test_tflite_to_coreai.py
     └── tflite_to_coreai.py
 ```
@@ -134,5 +139,5 @@ bazel test \
   --host_cxxopt=-Wno-invalid-specialization \
   //mobile_back_apple_coreai/cpp/backend_coreai:coreai_backend_test
 # Only requires pytest + numpy (stubs coreai/tflite/flatbuffers when absent)
-pytest mobile_back_apple_coreai/models/test_tflite_to_coreai.py
+pytest mobile_back_apple_coreai/models/test_tflite_to_coreai.py mobile_back_apple_coreai/models/test_mlpackage_to_coreai.py
 ```
