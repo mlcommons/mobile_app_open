@@ -17,6 +17,7 @@ limitations under the License.
 
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,7 @@ limitations under the License.
 #include "flutter/cpp/c/backend_c.h"
 #include "flutter/cpp/c/type.h"
 #include "flutter/cpp/utils.h"
+#include "mobile_back_apple_coreai/cpp/backend_coreai/coreai_embeddings.h"
 #include "mobile_back_apple_coreai/cpp/backend_coreai/coreai_nms.h"
 #include "mobile_back_apple_coreai/cpp/backend_coreai/coreai_settings.pbtxt.h"
 #include "mobile_back_apple_coreai/cpp/backend_coreai/coreai_transpose.h"
@@ -51,6 +53,12 @@ struct CoreAIBackendData {
   std::vector<float> nms_classes;
   std::vector<float> nms_scores;
   std::vector<float> nms_count;
+  bool cpu_embeddings_enabled = false;
+  mlperf::mobile::coreai::CpuEmbeddingsTable cpu_embeddings;
+  std::vector<uint16_t> emb_trigram_buf;
+  std::vector<uint16_t> emb_seg_pos_buf;
+  std::vector<uint16_t> emb_mask_mul_buf;
+  std::vector<uint16_t> emb_mask_add_buf;
 };
 
 static inline mlperf_data_t::Type CoreAIDataType2MLPerfDataType(int32_t code) {
@@ -146,6 +154,46 @@ mlperf_backend_ptr_t mlperf_backend_create(
   }
 
   backend_data->executor = executor;
+  const std::string emb_path = std::string(model_path) + "/" +
+                               mlperf::mobile::coreai::kCpuEmbeddingsFilename;
+  if (std::ifstream(emb_path, std::ios::binary).good()) {
+    std::string emb_err;
+    if (!backend_data->cpu_embeddings.LoadFromFile(emb_path, &emb_err)) {
+      LOG(ERROR) << "Failed to load CoreAI CPU embeddings: " << emb_err;
+      delete backend_data;
+      return nullptr;
+    }
+    const auto& emb = backend_data->cpu_embeddings;
+    const size_t trigram_elems =
+        static_cast<size_t>(3) * emb.word_dim * emb.seq_len;
+    const size_t seg_pos_elems =
+        static_cast<size_t>(emb.hidden_dim) * emb.seq_len;
+    const size_t mask_elems = static_cast<size_t>(emb.seq_len);
+    if ([executor getInputCount] != 4 || [executor getInputTypeAt:0] != 4 ||
+        [executor getInputTypeAt:1] != 4 || [executor getInputTypeAt:2] != 4 ||
+        [executor getInputTypeAt:3] != 4 ||
+        static_cast<size_t>([executor getInputSizeAt:0]) != trigram_elems ||
+        static_cast<size_t>([executor getInputSizeAt:1]) != seg_pos_elems ||
+        static_cast<size_t>([executor getInputSizeAt:2]) != mask_elems ||
+        static_cast<size_t>([executor getInputSizeAt:3]) != mask_elems) {
+      LOG(ERROR) << "CoreAI CPU embeddings metadata does not match model "
+                    "inputs (expected 4 Float16 inputs: "
+                 << trigram_elems << ", " << seg_pos_elems << ", " << mask_elems
+                 << ", " << mask_elems << ")";
+      delete backend_data;
+      return nullptr;
+    }
+    backend_data->emb_trigram_buf.resize(trigram_elems);
+    backend_data->emb_seg_pos_buf.resize(seg_pos_elems);
+    backend_data->emb_mask_mul_buf.resize(mask_elems);
+    backend_data->emb_mask_add_buf.resize(mask_elems);
+    backend_data->cpu_embeddings_enabled = true;
+    LOG(INFO) << "CoreAI CPU embeddings enabled (vocab=" << emb.vocab_size
+              << ", word_dim=" << emb.word_dim
+              << ", segments=" << emb.num_segments
+              << ", hidden=" << emb.hidden_dim << ", seq_len=" << emb.seq_len
+              << ")";
+  }
   if (configs) {
     int max_det =
         mlperf::mobile::GetConfigValue(configs, "ssd-nms-max-detections", 0);
@@ -296,13 +344,25 @@ mlperf_status_t mlperf_backend_flush_queries(mlperf_backend_ptr_t backend_ptr) {
 }
 
 int32_t mlperf_backend_get_input_count(mlperf_backend_ptr_t backend_ptr) {
-  return [((CoreAIBackendData*)backend_ptr)->executor getInputCount];
+  CoreAIBackendData* backend_data = (CoreAIBackendData*)backend_ptr;
+  if (backend_data->cpu_embeddings_enabled) return 3;
+  return [backend_data->executor getInputCount];
 }
 
 mlperf_data_t mlperf_backend_get_input_type(mlperf_backend_ptr_t backend_ptr,
                                             int32_t i) {
   mlperf_data_t data;
   CoreAIBackendData* backend_data = (CoreAIBackendData*)backend_ptr;
+  if (backend_data->cpu_embeddings_enabled) {
+    if (i >= 0 && i < 3) {
+      data.type = mlperf_data_t::Int32;
+      data.size = static_cast<int64_t>(backend_data->cpu_embeddings.seq_len);
+    } else {
+      data.type = mlperf_data_t::Float32;
+      data.size = 0;
+    }
+    return data;
+  }
   data.type =
       CoreAIDataType2MLPerfDataType([backend_data->executor getInputTypeAt:i]);
   data.size = [backend_data->executor getInputSizeAt:i];
@@ -313,6 +373,46 @@ mlperf_status_t mlperf_backend_set_input(mlperf_backend_ptr_t backend_ptr,
                                          int32_t batch_index, int32_t i,
                                          void* data) {
   CoreAIBackendData* backend_data = (CoreAIBackendData*)backend_ptr;
+  if (backend_data->cpu_embeddings_enabled) {
+    if (!data) return MLPERF_FAILURE;
+    const auto* ids = static_cast<const int32_t*>(data);
+    switch (i) {
+      case 0:
+        backend_data->cpu_embeddings.BuildTrigramFp16(
+            ids, backend_data->emb_trigram_buf.data());
+        return [backend_data->executor
+                   setInputData:backend_data->emb_trigram_buf.data()
+                             at:0
+                     batchIndex:batch_index]
+                   ? MLPERF_SUCCESS
+                   : MLPERF_FAILURE;
+      case 1:
+        backend_data->cpu_embeddings.BuildAttnMaskFp16(
+            ids, backend_data->emb_mask_mul_buf.data(),
+            backend_data->emb_mask_add_buf.data());
+        return ([backend_data->executor
+                    setInputData:backend_data->emb_mask_mul_buf.data()
+                              at:2
+                      batchIndex:batch_index] &&
+                [backend_data->executor
+                    setInputData:backend_data->emb_mask_add_buf.data()
+                              at:3
+                      batchIndex:batch_index])
+                   ? MLPERF_SUCCESS
+                   : MLPERF_FAILURE;
+      case 2:
+        backend_data->cpu_embeddings.BuildSegPosFp16(
+            ids, backend_data->emb_seg_pos_buf.data());
+        return [backend_data->executor
+                   setInputData:backend_data->emb_seg_pos_buf.data()
+                             at:1
+                     batchIndex:batch_index]
+                   ? MLPERF_SUCCESS
+                   : MLPERF_FAILURE;
+      default:
+        return MLPERF_FAILURE;
+    }
+  }
   if ([backend_data->executor setInputData:data at:i batchIndex:batch_index])
     return MLPERF_SUCCESS;
   return MLPERF_FAILURE;

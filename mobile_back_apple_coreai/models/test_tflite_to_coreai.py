@@ -168,6 +168,13 @@ def _install_stubs():
         SOFTMAX=11,
         CUSTOM=12,
         DEPTH_TO_SPACE=13,
+        GATHER=14,
+        STRIDED_SLICE=15,
+        PAD=16,
+        FULLY_CONNECTED=17,
+        CAST=18,
+        MUL=19,
+        SUB=20,
     )
     tflite_mod.ActivationFunctionType = types.SimpleNamespace(NONE=0, RELU=1, RELU6=3)
     tflite_mod.Padding = types.SimpleNamespace(SAME=0, VALID=1)
@@ -849,6 +856,173 @@ class TestAneMemoryWorkarounds(unittest.TestCase):
         self.assertEqual(len(quant_calls), 1)
         self.assertEqual(quant_calls[0][2].dtype, np.uint8)
         self.assertEqual(outputs["output"].op, "quantize")
+
+
+class TestCpuEmbeddingsExport(unittest.TestCase):
+    def test_write_cpu_embeddings_bin_format(self):
+        import struct
+
+        word = np.arange(8, dtype=np.float16).reshape(4, 2)
+        seg_pos = (np.arange(24, dtype=np.float16) * np.float16(0.5)).reshape(2, 3, 4)
+        emb_info = {
+            "vocab_size": 4,
+            "word_dim": 2,
+            "num_segments": 2,
+            "hidden_dim": 3,
+            "seq_len": 4,
+            "trigram_order": [1, 0, -1],
+            "mask_add_scale": -6.0,
+            "word_emb_fp16": word,
+            "seg_pos_cf_fp16": seg_pos,
+        }
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_path = Path(tmpdir) / "cpu_embeddings.bin"
+            tc._write_cpu_embeddings_bin(out_path, emb_info)
+            raw = out_path.read_bytes()
+        self.assertEqual(len(raw), 64 + (word.size + seg_pos.size) * 2)
+        magic, ver, v, d, s, h, l, o0, o1, o2, res0, scale = struct.unpack(
+            "<8s6I3bBf24x", raw[:64]
+        )
+        self.assertEqual(magic, b"CAEMB001")
+        self.assertEqual((ver, v, d, s, h, l), (1, 4, 2, 2, 3, 4))
+        self.assertEqual((o0, o1, o2, res0), (1, 0, -1, 0))
+        self.assertAlmostEqual(scale, -6.0, places=5)
+        got_word = np.frombuffer(raw[64 : 64 + word.size * 2], dtype="<f2").reshape(4, 2)
+        got_sp = np.frombuffer(raw[64 + word.size * 2 :], dtype="<f2").reshape(2, 3, 4)
+        np.testing.assert_array_equal(got_word, word)
+        np.testing.assert_array_equal(got_sp, seg_pos)
+
+    def test_detect_cpu_embeddings_returns_none_for_non_mobilebert(self):
+        BO = tc.tflite.BuiltinOperator
+        I8 = tc.tflite.TensorType.INT8
+        tensors = [
+            _FakeTensor(0, "in", [1, 4, 6, 12], I8),
+            _FakeTensor(1, "out", [1, 8, 12, 3], I8),
+        ]
+        ops = [_FakeOp(0, [0], [1], {"block_size": 2})]
+        model = _FakeModel([BO.DEPTH_TO_SPACE], tensors, ops, [0], [1])
+        sg = model.Subgraphs(0)
+        res = tc._detect_mobilebert_cpu_embeddings(
+            model, sg, ["DEPTH_TO_SPACE"], [0], {0: [1, 4, 6, 12], 1: [1, 8, 12, 3]}, {1: 0}, {0: [0]}, 1
+        )
+        self.assertIsNone(res)
+
+    def test_detect_cpu_embeddings_matches_synthetic_mobilebert(self):
+        BO = tc.tflite.BuiltinOperator
+        I32 = tc.tflite.TensorType.INT32
+        F32 = tc.tflite.TensorType.FLOAT32
+        V, D, S, H, L = 8, 2, 2, 4, 3
+        word = np.arange(V * D, dtype=np.float32).reshape(V, D)
+        seg = np.ones((S, H), dtype=np.float32) * np.array([[1.0], [2.0]], dtype=np.float32)
+        pos = np.arange(L * H, dtype=np.float32).reshape(1, L, H) * 0.25
+        fc_w = np.zeros((H, 3 * D), dtype=np.float32)
+        ones = np.ones((1, L, 1), dtype=np.float32)
+        pad_next = np.array([[0, 0], [0, 1], [0, 0]], dtype=np.int32)
+        pad_prev = np.array([[0, 0], [1, 0], [0, 0]], dtype=np.int32)
+        one = np.array(1.0, dtype=np.float32)
+        neg6 = np.array(-6.0, dtype=np.float32)
+
+        tensors = [
+            _FakeTensor(0, "input_ids", [1, L], I32),
+            _FakeTensor(1, "input_mask", [1, L], I32),
+            _FakeTensor(2, "segment_ids", [1, L], I32),
+            _FakeTensor(3, "word_emb", [V, D], F32, word),
+            _FakeTensor(4, "seg_emb", [S, H], F32, seg),
+            _FakeTensor(5, "pos_emb", [1, L, H], F32, pos),
+            _FakeTensor(6, "fc_w", [H, 3 * D], F32, fc_w),
+            _FakeTensor(7, "ones", [1, L, 1], F32, ones),
+            _FakeTensor(8, "pad_next", [3, 2], I32, pad_next),
+            _FakeTensor(9, "pad_prev", [3, 2], I32, pad_prev),
+            _FakeTensor(10, "one", [], F32, one),
+            _FakeTensor(11, "neg6", [], F32, neg6),
+            _FakeTensor(12, "ids_r", [1, L, 1], I32),
+            _FakeTensor(13, "w_g", [1, L, 1, D], F32),
+            _FakeTensor(14, "w_cur", [1, L, D], F32),
+            _FakeTensor(15, "ss_n", [1, L - 1, D], F32),
+            _FakeTensor(16, "w_next", [1, L, D], F32),
+            _FakeTensor(17, "ss_p", [1, L - 1, D], F32),
+            _FakeTensor(18, "w_prev", [1, L, D], F32),
+            _FakeTensor(19, "tri_cat", [1, L, 3 * D], F32),
+            _FakeTensor(20, "tri_2d", [L, 3 * D], F32),
+            _FakeTensor(21, "proj", [L, H], F32),
+            _FakeTensor(22, "proj_3d", [1, L, H], F32),
+            _FakeTensor(23, "m_cast", [1, L], F32),
+            _FakeTensor(24, "m_r1", [1, 1, L], F32),
+            _FakeTensor(25, "m_mul", [1, L, L], F32),
+            _FakeTensor(26, "mask_mul", [1, 1, L, L], F32),
+            _FakeTensor(27, "mask_sub", [1, 1, L, L], F32),
+            _FakeTensor(28, "mask_add", [1, 1, L, L], F32),
+            _FakeTensor(29, "seg_g", [1, L, H], F32),
+            _FakeTensor(30, "add1", [1, L, H], F32),
+            _FakeTensor(31, "add2", [1, L, H], F32),
+            _FakeTensor(32, "attn_s", [1, 1, L, L], F32),
+            _FakeTensor(33, "attn_m", [1, 1, L, L], F32),
+            _FakeTensor(34, "attn_a", [1, 1, L, L], F32),
+        ]
+        opcode_names = [
+            "RESHAPE",
+            "GATHER",
+            "STRIDED_SLICE",
+            "PAD",
+            "CONCATENATION",
+            "FULLY_CONNECTED",
+            "CAST",
+            "MUL",
+            "SUB",
+            "ADD",
+        ]
+        bo_codes = [getattr(BO, n) for n in opcode_names]
+        ops = [
+            _FakeOp(0, [0], [12]),            # 0 RESHAPE ids
+            _FakeOp(1, [3, 12], [13]),        # 1 GATHER word
+            _FakeOp(0, [13], [14]),           # 2 RESHAPE cur
+            _FakeOp(2, [14], [15]),           # 3 STRIDED_SLICE next
+            _FakeOp(3, [15, 8], [16]),        # 4 PAD next
+            _FakeOp(2, [14], [17]),           # 5 STRIDED_SLICE prev
+            _FakeOp(3, [17, 9], [18]),        # 6 PAD prev
+            _FakeOp(4, [16, 14, 18], [19]),   # 7 CONCAT [next, cur, prev]
+            _FakeOp(0, [19], [20]),           # 8 RESHAPE tri_2d
+            _FakeOp(5, [20, 6], [21]),        # 9 FC
+            _FakeOp(0, [21], [22]),           # 10 RESHAPE proj_3d
+            _FakeOp(6, [1], [23]),            # 11 CAST mask
+            _FakeOp(0, [23], [24]),           # 12 RESHAPE m_r1
+            _FakeOp(7, [24, 7], [25]),        # 13 MUL ones
+            _FakeOp(0, [25], [26]),           # 14 RESHAPE mask_mul
+            _FakeOp(8, [10, 26], [27]),       # 15 SUB(1, mask_mul)
+            _FakeOp(7, [27, 11], [28]),       # 16 MUL(sub, -6)
+            _FakeOp(1, [4, 2], [29]),         # 17 GATHER seg
+            _FakeOp(9, [22, 29], [30]),       # 18 ADD(proj, seg)
+            _FakeOp(9, [30, 5], [31]),        # 19 ADD(add1, pos)
+            _FakeOp(7, [32, 26], [33]),       # 20 attn MUL mask_mul
+            _FakeOp(9, [33, 28], [34]),       # 21 attn ADD mask_add
+        ]
+        model = _FakeModel(bo_codes, tensors, ops, [0, 1, 2], [31, 34])
+        sg = model.Subgraphs(0)
+        shapes = {
+            i: [sg.Tensors(i).Shape(j) for j in range(sg.Tensors(i).ShapeLength())]
+            for i in range(len(tensors))
+        }
+        opcodes = opcode_names
+        prod_op = {}
+        consumers = {}
+        for oi, op in enumerate(ops):
+            for k in range(op.OutputsLength()):
+                prod_op[op.Outputs(k)] = oi
+            for k in range(op.InputsLength()):
+                consumers.setdefault(op.Inputs(k), []).append(oi)
+        info = tc._detect_mobilebert_cpu_embeddings(
+            model, sg, opcodes, [0, 1, 2], shapes, prod_op, consumers, 1
+        )
+        self.assertIsNotNone(info)
+        self.assertEqual(info["trigram_order"], [1, 0, -1])
+        self.assertEqual(info["trigram_tid"], 20)
+        self.assertEqual(info["seg_tid"], 29)
+        self.assertEqual(info["mask_mul_tid"], 26)
+        self.assertEqual(info["mask_add_tid"], 28)
+        self.assertEqual(info["add2_op"], 19)
+        self.assertAlmostEqual(info["mask_add_scale"], -6.0, places=5)
+        expected_sp = (seg[:, :, None] + pos.reshape(L, H).T[None, :, :]).astype(np.float16)
+        np.testing.assert_array_equal(info["seg_pos_cf_fp16"], expected_sp)
 
 
 if __name__ == "__main__":

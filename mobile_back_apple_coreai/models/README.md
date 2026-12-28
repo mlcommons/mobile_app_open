@@ -56,13 +56,14 @@ md5 -r "$SRC"/*.tflite
 
 ```shell
 python3 mobile_back_apple_coreai/models/tflite_to_coreai.py \
-  <input.tflite> <output.aimodel> [--no-symmetric] [--batch-size N] [--in-graph-nms] [--nhwc-output]
+  <input.tflite> <output.aimodel> [--no-symmetric] [--batch-size N] [--in-graph-nms] [--nhwc-output] [--in-graph-embeddings]
 ```
 
 * `--no-symmetric`: Disable symmetric `int8` activation Q/DQ insertion (exports W8A16 instead of W8A8).
 * `--batch-size N`: Statically replace leading batch dim `1` with `N` on inputs and non-constant activation tensors (default: `1`).
 * `--in-graph-nms`: Keep the legacy 4-output in-graph `fp16` Fast NMS lowering for `TFLite_Detection_PostProcess` instead of the default 3-output pure-ANE box decode + C++ greedy per-class NMS.
 * `--nhwc-output`: Keep the legacy NHWC `[1, H, W, C]` output for `DEPTH_TO_SPACE` graph outputs instead of the default compact NCHW `[1, C, H, W]` output.
+* `--in-graph-embeddings`: Keep MobileBERT embedding `GATHER`, trigram, position-add, and `input_mask` ops inside the graph instead of exporting `cpu_embeddings.bin` for pure-ANE execution.
 
 ## Benchmark Conversion Summary
 
@@ -73,7 +74,7 @@ python3 mobile_back_apple_coreai/models/tflite_to_coreai.py \
 | `object_detection` | `mobiledet_qat.tflite` | `mobiledet_w8a8.aimodel` | `data-format: NCHW`, default `ANE` |
 | `image_segmentation_v2` | `mobile_segmenter_r4_quant_argmax_uint8.tflite` | `mosaic_w8a8.aimodel` | `data-format: NCHW`, default `ANE` (symmetric W8A8, pure-ANE `argmax` → `uint8`)* |
 | `super_resolution` | `edsr_f32b5_full_qint8.tflite` | `edsr_w8a8.aimodel` | `data-format: NCHW`, `output-data-format: NCHW`, default `ANE`* |
-| `natural_language_processing` | `mobilebert_int8_384_nnapi.tflite` | `mobilebert_w8a8.aimodel` | default `ANE` |
+| `natural_language_processing` | `mobilebert_int8_384_nnapi.tflite` | `mobilebert_w8a8.aimodel` | default `ANE`; bundles `cpu_embeddings.bin` for pure-ANE zero-GPU-region execution |
 
 *\*All 6 benchmarks run purely on `ANE` after resolving the iOS 27.3 temporary `IOSurface` churn issue (see [iOS 27.3 ANE Memory Issue & Fix](#ios-273-ane-memory-issue--fix) below).*
 
@@ -137,7 +138,8 @@ mkdir -p "$OUT"
 * **Why naive `FULLY_CONNECTED` falls back to GPU:** Lowering constant-weight `FULLY_CONNECTED` via `ca.batch_matmul` with `ca.dequantize(..., axis=1)` crashes `com.apple.ANELargeModelCompilerService` with `NSCocoaErrorDomain Code=4097`, silently falling back the entire 24-layer model to GPU (`8.03 ms` med).
 * **`1×1` `ca.conv2d` lowering:** Constant-weight `FULLY_CONNECTED` is lowered to `1×1` `ca.conv2d` with `w_oihw [out_dim, in_dim, 1, 1]` and `axis=0` `ca.dequantize` in a tracked channel-first `[1, C, 1, M]` (`is_cf`) layout through `ADD`, `MUL`, `RESHAPE`, and `QUANTIZE`. This compiles the entire MobileBERT graph into **1 single ANE region** with zero `Code=4097` errors (`5.33 ms` med, `93.78` F1 on `squad_eval_mini`).
 * **Non-4D `anec.gain_offset_control` fallback fix:** Emitting symmetric `int8` Q/DQ on 2D/3D tensors triggers `'anec.gain_offset_control' op failed to infer returned types` in CoreAI 27.3, silently sending all 24 MobileBERT layers into `GPU_region_1` (leaving only `37 KB` of ANE bitcode on `h18p`; `87.0 QPS` on M4, `96.45 QPS` on iPhone 17 Pro). Restricting `_emit_sym_qdq` to 4D tensors keeps all 24 layers on ANE (`GPU_region_1 = 0`, `1,480 KB` bitcode on `h18p`, `2,722 KB` on `h19p`).
-* **FP16 attention score matrices (`skip_square_4d=not has_4d_input`):** Keeping `[1, 4, 384, 384]` attention score/mask/softmax tensors in FP16 preserves **`94.1121` F1** on `squad_eval_mini` (vs `90.9667` F1 if quantized, and vs CoreML's `92.6121` F1) while lifting M4 ANE from `87.0 → 200.86 QPS` and **iPhone 17 Pro ANE** from `96.45 → 185.11 QPS` (**1.92×**, `0.94×` CoreML).
+* **FP16 attention score matrices (`skip_square_4d=not has_4d_input`):** Keeping `[1, 4, 384, 384]` attention score/mask/softmax tensors in FP16 preserves **`94.1121` F1** on `squad_eval_mini` (vs `90.9667` F1 if quantized, and vs CoreML's `92.6121` F1) while lifting M4 ANE from `87.0 → 200.86 QPS` and **iPhone 17 Pro ANE** from `96.45 → 185.11 QPS` (**1.92×**).
+* **CPU-side embedding front-end (`cpu_embeddings.bin`, default):** By default, `tflite_to_coreai.py` detects MobileBERT's 3-input `INT32` front-end (`GATHER` word/segment embeddings, trigram `STRIDED_SLICE` + `PAD` + `CONCATENATION`, `input_mask` `CAST`/broadcast/`SUB`/`MUL`, and `position_embeddings` `ADD`), removes those ops from the graph, exports a 4-`float16`-input model (`trigram_emb [1, 384, 1, 384]`, `seg_pos_emb [1, 512, 1, 384]`, `attn_mask_mul [1, 1, 1, 384]`, `attn_mask_add [1, 1, 1, 384]`, all compact), and writes `<output.aimodel>/cpu_embeddings.bin` (`CAEMB001`, 64-byte header + `fp16` `word_emb [V, D]` + `seg_pos_cf [S, H, L]`, `8.2 MB`; `main.mlirb` shrinks from `29.4 MB` to `21.6 MB`). `libcoreaibackend` (`coreai_embeddings.h`) auto-detects `cpu_embeddings.bin`, keeps exposing `3 × Int32 [384]` to `squad.cc`, and runs the 8×8 tiled trigram gather, run-merged segment+position lookup, and mask generation on CPU. Both `h18p` and `h19p` compile with zero GPU regions (`mps.fullyPlacedOnANE = True`, `mps.noGPUActivity = True`), lifting macOS M4 ANE to **`231.24 QPS`** (`4.32 ms` mean), **iPhone 16 Pro ANE** to **`195.69 QPS`** (**1.12×** CoreML's `174.16 QPS`), and **iPhone 17 Pro ANE** from `185.11` to **`219.75 QPS`** (`4.47 ms` mean / `4.55 ms` p90, **1.12×** CoreML's `196.14 QPS`; `218.05 QPS` in the 3-pass warmed & cooled sweep). Pass `--in-graph-embeddings` to keep the legacy 3-`int32`-input graph.
 * **4-head attention matmul fusion (Pre-pass 1):** `mobilebert_int8_384_nnapi.tflite` unrolls 4-head attention into 4 separate dynamic `FULLY_CONNECTED` ops followed by `CONCATENATION`. Pre-pass 1 fuses each block back into a single 4D `ca.batch_matmul` (**−1,248 ops**).
 * **Q/K/V/Context transpose elimination (Pre-pass 2):** Algebraically simplifies `[1, C, 1, M] ↔ [1, H, D, M] ↔ [1, H, M, D]` split/merge-head chains around channel-first projections (**−144 transposes**).
 

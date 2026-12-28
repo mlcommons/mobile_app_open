@@ -76,6 +76,7 @@ cc_library(
         "main.cc",
     ],
     hdrs = [
+        "coreai_embeddings.h",
         "coreai_nms.h",
         "coreai_transpose.h",
     ],

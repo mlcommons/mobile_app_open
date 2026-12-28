@@ -9,6 +9,7 @@ import argparse
 from collections import OrderedDict
 from pathlib import Path
 import shutil
+import struct
 
 import coreai.authoring as ca
 from coreai.authoring import _ops
@@ -238,6 +239,330 @@ def _get_const_fp16(model: tflite.Model, sg: tflite.SubGraph, tid: int, nchw: bo
     return ca.constant.constant(f_arr.astype(np.float16))
 
 
+def _dequantize_const_f32(
+    model: tflite.Model, sg: tflite.SubGraph, tid: int
+) -> np.ndarray | None:
+    if tid < 0:
+        return None
+    t = sg.Tensors(tid)
+    arr = _get_buffer_array(model, t)
+    if arr is None:
+        return None
+    q = _get_tensor_quant(t)
+    if q is not None:
+        return ((arr.astype(np.float32) - q["zps"]) * q["scales"]).astype(np.float32)
+    return arr.astype(np.float32)
+
+
+def _write_cpu_embeddings_bin(path: Path, emb_info: dict) -> None:
+    word_emb = np.ascontiguousarray(emb_info["word_emb_fp16"], dtype="<f2")
+    seg_pos_cf = np.ascontiguousarray(emb_info["seg_pos_cf_fp16"], dtype="<f2")
+    order = emb_info["trigram_order"]
+    header = struct.pack(
+        "<8s6I3bBf24x",
+        b"CAEMB001",
+        1,
+        int(emb_info["vocab_size"]),
+        int(emb_info["word_dim"]),
+        int(emb_info["num_segments"]),
+        int(emb_info["hidden_dim"]),
+        int(emb_info["seq_len"]),
+        int(order[0]),
+        int(order[1]),
+        int(order[2]),
+        0,
+        float(emb_info["mask_add_scale"]),
+    )
+    assert len(header) == 64
+    path.write_bytes(header + word_emb.tobytes() + seg_pos_cf.tobytes())
+
+
+def _detect_mobilebert_cpu_embeddings(
+    model: tflite.Model,
+    sg: tflite.SubGraph,
+    opcodes: list[str],
+    in_indices: list[int],
+    shapes_nhwc: dict[int, list[int]],
+    prod_op: dict[int, int],
+    consumers: dict[int, list[int]],
+    batch_size: int,
+) -> dict | None:
+    if batch_size != 1 or len(in_indices) != 3:
+        return None
+    in_shapes = [shapes_nhwc.get(tid, []) for tid in in_indices]
+    if not all(
+        sg.Tensors(tid).Type() == tflite.TensorType.INT32
+        and len(s) == 2
+        and s[0] == 1
+        and s[1] > 1
+        for tid, s in zip(in_indices, in_shapes)
+    ):
+        return None
+    seq_len = in_shapes[0][1]
+    if any(s[1] != seq_len for s in in_shapes):
+        return None
+
+    def _op_name(oi: int) -> str:
+        return opcodes[sg.Operators(oi).OpcodeIndex()]
+
+    def _single_consumer(tid: int) -> int | None:
+        cs = consumers.get(tid, [])
+        return cs[0] if len(cs) == 1 else None
+
+    def _is_const_fc(oi: int) -> bool:
+        op = sg.Operators(oi)
+        if _op_name(oi) != "FULLY_CONNECTED" or op.InputsLength() < 2:
+            return False
+        return _get_buffer_array(model, sg.Tensors(op.Inputs(1))) is not None
+
+    skip: set[int] = set()
+
+    # Chain 1: input_ids -> [RESHAPE] -> GATHER(word_emb) -> [RESHAPE]
+    #          -> CONCAT(cur + two STRIDED_SLICE/PAD shifts) -> [RESHAPE] -> const FC
+    cur_id_tid = in_indices[0]
+    oi = _single_consumer(cur_id_tid)
+    if oi is None:
+        return None
+    if _op_name(oi) == "RESHAPE":
+        skip.add(oi)
+        cur_id_tid = sg.Operators(oi).Outputs(0)
+        oi = _single_consumer(cur_id_tid)
+        if oi is None:
+            return None
+    if _op_name(oi) != "GATHER":
+        return None
+    g_word = sg.Operators(oi)
+    word_emb_tid = g_word.Inputs(0)
+    word_arr = _dequantize_const_f32(model, sg, word_emb_tid)
+    if word_arr is None or word_arr.ndim != 2:
+        return None
+    vocab_size, word_dim = int(word_arr.shape[0]), int(word_arr.shape[1])
+    skip.add(oi)
+    cur_tid = g_word.Outputs(0)
+
+    # Allow optional RESHAPE to [1, L, D].
+    if shapes_nhwc.get(cur_tid) != [1, seq_len, word_dim]:
+        r_oi = _single_consumer(cur_tid)
+        if r_oi is None or _op_name(r_oi) != "RESHAPE":
+            return None
+        skip.add(r_oi)
+        cur_tid = sg.Operators(r_oi).Outputs(0)
+        if shapes_nhwc.get(cur_tid) != [1, seq_len, word_dim]:
+            return None
+
+    # Expect cur_tid to feed exactly one CONCATENATION and two STRIDED_SLICE ops.
+    cur_cons = consumers.get(cur_tid, [])
+    concat_ops = [c for c in cur_cons if _op_name(c) == "CONCATENATION"]
+    if len(concat_ops) != 1 or len(cur_cons) != 3:
+        return None
+    concat_oi = concat_ops[0]
+    concat_op = sg.Operators(concat_oi)
+    if concat_op.InputsLength() != 3:
+        return None
+
+    trigram_order: list[int] = []
+    for k in range(3):
+        b_tid = concat_op.Inputs(k)
+        if b_tid == cur_tid:
+            trigram_order.append(0)
+            continue
+        p_oi = prod_op.get(b_tid)
+        if p_oi is None or _op_name(p_oi) != "PAD":
+            return None
+        pad_op = sg.Operators(p_oi)
+        paddings = _get_buffer_array(model, sg.Tensors(pad_op.Inputs(1)))
+        if paddings is None or paddings.shape != (3, 2):
+            return None
+        p_list = paddings.astype(np.int32).tolist()
+        if p_list == [[0, 0], [0, 1], [0, 0]]:
+            shift = 1
+        elif p_list == [[0, 0], [1, 0], [0, 0]]:
+            shift = -1
+        else:
+            return None
+        ss_tid = pad_op.Inputs(0)
+        ss_oi = prod_op.get(ss_tid)
+        if ss_oi is None or _op_name(ss_oi) != "STRIDED_SLICE":
+            return None
+        ss_op = sg.Operators(ss_oi)
+        if ss_op.Inputs(0) != cur_tid:
+            return None
+        if _single_consumer(b_tid) != concat_oi or _single_consumer(ss_tid) != p_oi:
+            return None
+        skip.add(ss_oi)
+        skip.add(p_oi)
+        trigram_order.append(shift)
+
+    if sorted(trigram_order) != [-1, 0, 1]:
+        return None
+    skip.add(concat_oi)
+    trigram_tid = concat_op.Outputs(0)
+
+    # Allow optional RESHAPE to [L, 3*D] or [1, L, 3*D] feeding a const FC.
+    next_oi = _single_consumer(trigram_tid)
+    if next_oi is None:
+        return None
+    if _op_name(next_oi) == "RESHAPE":
+        r_out = sg.Operators(next_oi).Outputs(0)
+        r_shape = shapes_nhwc.get(r_out, [])
+        fc_oi = _single_consumer(r_out)
+        if (
+            fc_oi is None
+            or not _is_const_fc(fc_oi)
+            or r_shape not in ([seq_len, 3 * word_dim], [1, seq_len, 3 * word_dim])
+        ):
+            return None
+        skip.add(next_oi)
+        trigram_tid = r_out
+    elif not _is_const_fc(next_oi):
+        return None
+
+    # Chain 2: input_mask -> CAST -> [QUANTIZE] -> RESHAPE -> MUL(ones) -> RESHAPE(mask_mul)
+    #          -> SUB(1.0, mask_mul) -> MUL(..., scale)(mask_add)
+    m_tid = in_indices[1]
+    oi = _single_consumer(m_tid)
+    if oi is None or _op_name(oi) != "CAST":
+        return None
+    skip.add(oi)
+    m_tid = sg.Operators(oi).Outputs(0)
+
+    oi = _single_consumer(m_tid)
+    if oi is None:
+        return None
+    if _op_name(oi) == "QUANTIZE":
+        skip.add(oi)
+        m_tid = sg.Operators(oi).Outputs(0)
+        oi = _single_consumer(m_tid)
+        if oi is None:
+            return None
+    if _op_name(oi) != "RESHAPE":
+        return None
+    skip.add(oi)
+    m_tid = sg.Operators(oi).Outputs(0)
+    if shapes_nhwc.get(m_tid) != [1, 1, seq_len]:
+        return None
+
+    oi = _single_consumer(m_tid)
+    if oi is None or _op_name(oi) != "MUL":
+        return None
+    mul_op = sg.Operators(oi)
+    other_tid = mul_op.Inputs(1) if mul_op.Inputs(0) == m_tid else mul_op.Inputs(0)
+    ones_arr = _dequantize_const_f32(model, sg, other_tid)
+    if (
+        ones_arr is None
+        or list(ones_arr.shape) != [1, seq_len, 1]
+        or not np.allclose(ones_arr, 1.0, atol=1e-2)
+    ):
+        return None
+    skip.add(oi)
+    m_tid = mul_op.Outputs(0)
+
+    oi = _single_consumer(m_tid)
+    if oi is None or _op_name(oi) != "RESHAPE":
+        return None
+    skip.add(oi)
+    mask_mul_tid = sg.Operators(oi).Outputs(0)
+    if shapes_nhwc.get(mask_mul_tid) != [1, 1, seq_len, seq_len]:
+        return None
+
+    sub_ops = [c for c in consumers.get(mask_mul_tid, []) if _op_name(c) == "SUB"]
+    if len(sub_ops) != 1:
+        return None
+    sub_oi = sub_ops[0]
+    sub_op = sg.Operators(sub_oi)
+    one_arr = _dequantize_const_f32(model, sg, sub_op.Inputs(0))
+    if (
+        sub_op.Inputs(1) != mask_mul_tid
+        or one_arr is None
+        or one_arr.size != 1
+        or not np.isclose(float(one_arr.reshape(())), 1.0, atol=1e-2)
+    ):
+        return None
+    sub_out_tid = sub_op.Outputs(0)
+    mul_add_oi = _single_consumer(sub_out_tid)
+    if mul_add_oi is None or _op_name(mul_add_oi) != "MUL":
+        return None
+    mul_add_op = sg.Operators(mul_add_oi)
+    scale_tid = (
+        mul_add_op.Inputs(1) if mul_add_op.Inputs(0) == sub_out_tid else mul_add_op.Inputs(0)
+    )
+    scale_arr = _dequantize_const_f32(model, sg, scale_tid)
+    if scale_arr is None or scale_arr.size != 1:
+        return None
+    mask_add_scale = float(scale_arr.reshape(()))
+    mask_add_tid = mul_add_op.Outputs(0)
+    if shapes_nhwc.get(mask_add_tid) != [1, 1, seq_len, seq_len]:
+        return None
+    skip.add(sub_oi)
+    skip.add(mul_add_oi)
+
+    # Verify remaining consumers of mask_mul_tid and mask_add_tid are elementwise MUL/ADD.
+    if not all(
+        c in skip or _op_name(c) == "MUL" for c in consumers.get(mask_mul_tid, [])
+    ):
+        return None
+    if not all(
+        c in skip or _op_name(c) == "ADD" for c in consumers.get(mask_add_tid, [])
+    ):
+        return None
+
+    # Chain 3: segment_ids -> GATHER(seg_emb) -> ADD(proj, seg) -> ADD(..., pos_emb)
+    seg_g_oi = _single_consumer(in_indices[2])
+    if seg_g_oi is None or _op_name(seg_g_oi) != "GATHER":
+        return None
+    g_seg = sg.Operators(seg_g_oi)
+    seg_emb_tid = g_seg.Inputs(0)
+    seg_arr = _dequantize_const_f32(model, sg, seg_emb_tid)
+    if seg_arr is None or seg_arr.ndim != 2:
+        return None
+    num_segments, hidden_dim = int(seg_arr.shape[0]), int(seg_arr.shape[1])
+    seg_tid = g_seg.Outputs(0)
+    if shapes_nhwc.get(seg_tid) != [1, seq_len, hidden_dim]:
+        return None
+    skip.add(seg_g_oi)
+
+    add1_oi = _single_consumer(seg_tid)
+    if add1_oi is None or _op_name(add1_oi) != "ADD":
+        return None
+    add1_out_tid = sg.Operators(add1_oi).Outputs(0)
+    add2_oi = _single_consumer(add1_out_tid)
+    if add2_oi is None or _op_name(add2_oi) != "ADD":
+        return None
+    add2_op = sg.Operators(add2_oi)
+    pos_tid = (
+        add2_op.Inputs(1) if add2_op.Inputs(0) == add1_out_tid else add2_op.Inputs(0)
+    )
+    pos_arr = _dequantize_const_f32(model, sg, pos_tid)
+    if pos_arr is None or pos_arr.size != seq_len * hidden_dim:
+        return None
+    pos_f32 = pos_arr.reshape(seq_len, hidden_dim)
+    add2_out_tid = add2_op.Outputs(0)
+    skip.add(add2_oi)
+
+    seg_pos_cf_fp16 = (seg_arr[:, :, None] + pos_f32.T[None, :, :]).astype(np.float16)
+
+    return {
+        "vocab_size": vocab_size,
+        "word_dim": word_dim,
+        "num_segments": num_segments,
+        "hidden_dim": hidden_dim,
+        "seq_len": seq_len,
+        "trigram_order": trigram_order,
+        "mask_add_scale": mask_add_scale,
+        "word_emb_fp16": word_arr.astype(np.float16),
+        "seg_pos_cf_fp16": seg_pos_cf_fp16,
+        "trigram_tid": trigram_tid,
+        "seg_tid": seg_tid,
+        "mask_mul_tid": mask_mul_tid,
+        "mask_add_tid": mask_add_tid,
+        "add1_op": add1_oi,
+        "add2_op": add2_oi,
+        "add1_out_tid": add1_out_tid,
+        "add2_out_tid": add2_out_tid,
+        "skip_ops": skip,
+    }
+
+
 def convert_tflite_to_coreai(
     tflite_path: Path,
     output_aimodel: Path,
@@ -245,6 +570,7 @@ def convert_tflite_to_coreai(
     batch_size: int = 1,
     in_graph_nms: bool = False,
     nhwc_output: bool = False,
+    cpu_embeddings: bool = True,
 ) -> None:
     model = tflite.Model.GetRootAsModel(tflite_path.read_bytes(), 0)
     sg = model.Subgraphs(0)
@@ -475,6 +801,36 @@ def convert_tflite_to_coreai(
                             pattern_b_reshape[r_i] = src_tid
                             skip_ops.add(_oi)
 
+    cpu_emb_info = None
+    if cpu_embeddings:
+        cpu_emb_info = _detect_mobilebert_cpu_embeddings(
+            model,
+            sg,
+            opcodes,
+            in_indices,
+            shapes_nhwc,
+            prod_op,
+            consumers,
+            batch_size,
+        )
+        if cpu_emb_info is not None:
+            skip_ops.update(cpu_emb_info["skip_ops"])
+            l_seq = cpu_emb_info["seq_len"]
+            d_word = cpu_emb_info["word_dim"]
+            h_dim = cpu_emb_info["hidden_dim"]
+            in_names = [
+                "trigram_emb",
+                "seg_pos_emb",
+                "attn_mask_mul",
+                "attn_mask_add",
+            ]
+            in_mlir_specs = [
+                ((1, 3 * d_word, 1, l_seq), ca.float16),
+                ((1, h_dim, 1, l_seq), ca.float16),
+                ((1, 1, 1, l_seq), ca.float16),
+                ((1, 1, 1, l_seq), ca.float16),
+            ]
+
     with ca.Context():
         mod = ca.Module.create()
         with mod:
@@ -492,12 +848,28 @@ def convert_tflite_to_coreai(
                 is_cf: dict[int, bool] = {}
                 skip_output_quant: set[int] = set()
 
-                for arg_idx, tid in enumerate(in_indices):
-                    t = sg.Tensors(tid)
-                    in_q = _get_tensor_quant(t)
-                    env[tid] = _dequantize_input(graph_op.arguments[arg_idx], in_q, t.Type())
-                    is_nchw[tid] = len(in_shapes_raw[arg_idx]) == 4
-                    is_cf[tid] = False
+                if cpu_emb_info is not None:
+                    env[cpu_emb_info["trigram_tid"]] = graph_op.arguments[0]
+                    is_nchw[cpu_emb_info["trigram_tid"]] = False
+                    is_cf[cpu_emb_info["trigram_tid"]] = True
+                    env[cpu_emb_info["seg_tid"]] = graph_op.arguments[1]
+                    is_nchw[cpu_emb_info["seg_tid"]] = False
+                    is_cf[cpu_emb_info["seg_tid"]] = True
+                    env[cpu_emb_info["mask_mul_tid"]] = graph_op.arguments[2]
+                    is_nchw[cpu_emb_info["mask_mul_tid"]] = False
+                    is_cf[cpu_emb_info["mask_mul_tid"]] = False
+                    env[cpu_emb_info["mask_add_tid"]] = graph_op.arguments[3]
+                    is_nchw[cpu_emb_info["mask_add_tid"]] = False
+                    is_cf[cpu_emb_info["mask_add_tid"]] = False
+                else:
+                    for arg_idx, tid in enumerate(in_indices):
+                        t = sg.Tensors(tid)
+                        in_q = _get_tensor_quant(t)
+                        env[tid] = _dequantize_input(
+                            graph_op.arguments[arg_idx], in_q, t.Type()
+                        )
+                        is_nchw[tid] = len(in_shapes_raw[arg_idx]) == 4
+                        is_cf[tid] = False
 
                 def get_val(tid: int) -> ca.func.Value:
                     if tid in env:
@@ -548,6 +920,13 @@ def convert_tflite_to_coreai(
                     return _emit_sym_qdq(val_fp16, qinfo, skip_square_4d=not has_4d_input)
 
                 for oi in range(sg.OperatorsLength()):
+                    if cpu_emb_info is not None and oi == cpu_emb_info["add2_op"]:
+                        src_tid = cpu_emb_info["add1_out_tid"]
+                        dst_tid = cpu_emb_info["add2_out_tid"]
+                        env[dst_tid] = env[src_tid]
+                        is_nchw[dst_tid] = is_nchw.get(src_tid, False)
+                        is_cf[dst_tid] = is_cf.get(src_tid, False)
+                        continue
                     if oi in skip_ops:
                         continue
                     op = sg.Operators(oi)
@@ -557,6 +936,10 @@ def convert_tflite_to_coreai(
                     out_ids = [op.Outputs(k) for k in range(op.OutputsLength())]
                     out_t = sg.Tensors(out_ids[0])
                     out_q = _get_tensor_quant(out_t)
+                    if cpu_emb_info is not None and oi == cpu_emb_info["add1_op"]:
+                        out_q = _get_tensor_quant(
+                            sg.Tensors(cpu_emb_info["add2_out_tid"])
+                        )
 
                     if op_name == "QUANTIZE":
                         src = get_val(in_ids[0])
@@ -1440,6 +1823,19 @@ def convert_tflite_to_coreai(
         output_aimodel.parent.mkdir(parents=True, exist_ok=True)
         prog = ca.AIProgram(mod)
         prog.save_asset(output_aimodel)
+        if cpu_emb_info is not None:
+            emb_out = output_aimodel / "cpu_embeddings.bin"
+            _write_cpu_embeddings_bin(emb_out, cpu_emb_info)
+            print(
+                f"Wrote {emb_out} "
+                f"(vocab={cpu_emb_info['vocab_size']}, "
+                f"word_dim={cpu_emb_info['word_dim']}, "
+                f"segments={cpu_emb_info['num_segments']}, "
+                f"hidden_dim={cpu_emb_info['hidden_dim']}, "
+                f"seq_len={cpu_emb_info['seq_len']}, "
+                f"trigram_order={cpu_emb_info['trigram_order']}, "
+                f"mask_add_scale={cpu_emb_info['mask_add_scale']:.4f})"
+            )
         print(f"Wrote {output_aimodel}")
 
 
@@ -1470,6 +1866,11 @@ def main() -> None:
         action="store_true",
         help="Keep legacy NHWC output for DEPTH_TO_SPACE graph outputs instead of compact NCHW",
     )
+    parser.add_argument(
+        "--in-graph-embeddings",
+        action="store_true",
+        help="Keep MobileBERT embedding GATHER and mask ops in the graph instead of exporting cpu_embeddings.bin",
+    )
     args = parser.parse_args()
     convert_tflite_to_coreai(
         args.input_tflite,
@@ -1478,6 +1879,7 @@ def main() -> None:
         batch_size=args.batch_size,
         in_graph_nms=args.in_graph_nms,
         nhwc_output=args.nhwc_output,
+        cpu_embeddings=not args.in_graph_embeddings,
     )
 
 
