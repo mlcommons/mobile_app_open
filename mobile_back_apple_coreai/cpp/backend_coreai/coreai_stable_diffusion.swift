@@ -162,6 +162,78 @@ private final class SDTensorBuffer: @unchecked Sendable {
     }
   }
 
+  func writeFloats(_ values: [Float]) {
+    precondition(values.count == elementCount)
+    writeRaw { dst in
+      if scalarType == .float16 {
+        if isCompact {
+          values.withUnsafeBufferPointer { src in
+            CoreAIStableDiffusion.floatToHalf(src.baseAddress!, dst, elementCount)
+          }
+        } else {
+          var halves = [UInt16](repeating: 0, count: elementCount)
+          values.withUnsafeBufferPointer { src in
+            halves.withUnsafeMutableBytes { tmp in
+              CoreAIStableDiffusion.floatToHalf(src.baseAddress!, tmp.baseAddress!, elementCount)
+            }
+          }
+          let outPtr = dst.assumingMemoryBound(to: UInt16.self)
+          let rank = shape.count
+          if rank > 0 && strides[rank - 1] == 1 {
+            let rowLen = shape[rank - 1]
+            let rowCount = elementCount / max(1, rowLen)
+            let rowBytes = rowLen * MemoryLayout<UInt16>.size
+            var coord = Array(repeating: 0, count: rank - 1)
+            halves.withUnsafeBufferPointer { src in
+              for r in 0..<rowCount {
+                var offset = 0
+                for d in 0..<(rank - 1) { offset += coord[d] * strides[d] }
+                memcpy(outPtr.advanced(by: offset), src.baseAddress!.advanced(by: r * rowLen), rowBytes)
+                for d in stride(from: rank - 2, through: 0, by: -1) {
+                  coord[d] += 1
+                  if coord[d] < shape[d] { break }
+                  coord[d] = 0
+                }
+              }
+            }
+          } else {
+            var coord = Array(repeating: 0, count: rank)
+            for n in 0..<elementCount {
+              var offset = 0
+              for d in 0..<rank { offset += coord[d] * strides[d] }
+              outPtr[offset] = halves[n]
+              for d in stride(from: rank - 1, through: 0, by: -1) {
+                coord[d] += 1
+                if coord[d] < shape[d] { break }
+                coord[d] = 0
+              }
+            }
+          }
+        }
+      } else if scalarType == .float32 {
+        values.withUnsafeBufferPointer { src in
+          if isCompact {
+            memcpy(dst, src.baseAddress!, elementCount * MemoryLayout<Float>.size)
+          } else {
+            let outPtr = dst.assumingMemoryBound(to: Float.self)
+            let rank = shape.count
+            var coord = Array(repeating: 0, count: rank)
+            for n in 0..<elementCount {
+              var offset = 0
+              for d in 0..<rank { offset += coord[d] * strides[d] }
+              outPtr[offset] = src[n]
+              for d in stride(from: rank - 1, through: 0, by: -1) {
+                coord[d] += 1
+                if coord[d] < shape[d] { break }
+                coord[d] = 0
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
   func readFloats() -> [Float] {
     var result = [Float](repeating: 0, count: elementCount)
     if let surface {
@@ -476,8 +548,24 @@ public class CoreAIStableDiffusion: NSObject, @unchecked Sendable {
 
     for (index, tokens) in [unconditionalTokens, conditionalTokens].enumerated() {
       inBuf.writeRaw { ptr in
-        let dst = ptr.assumingMemoryBound(to: Int32.self)
-        for i in 0..<seq { dst[i] = tokens[i] }
+        let step = inBuf.isCompact ? 1 : (inBuf.strides.last ?? 1)
+        if inBuf.scalarType == .float32 {
+          let dst = ptr.assumingMemoryBound(to: Float.self)
+          for i in 0..<seq { dst[i * step] = Float(tokens[i]) }
+        } else if inBuf.scalarType == .float16 {
+          #if arch(arm64)
+            let dst = ptr.assumingMemoryBound(to: Float16.self)
+            for i in 0..<seq { dst[i * step] = Float16(tokens[i]) }
+          #else
+            var f = tokens.map { Float($0) }
+            if inBuf.isCompact {
+              f.withUnsafeBufferPointer { Self.floatToHalf($0.baseAddress!, ptr, seq) }
+            }
+          #endif
+        } else {
+          let dst = ptr.assumingMemoryBound(to: Int32.self)
+          for i in 0..<seq { dst[i * step] = tokens[i] }
+        }
       }
       try await textEncoder.run()
       let values = outBuf.readFloats()  // [1, 77, 768]
@@ -489,15 +577,7 @@ public class CoreAIStableDiffusion: NSObject, @unchecked Sendable {
       }
     }
 
-    ctxBuf.writeRaw { dst in
-      contextFloats.withUnsafeBufferPointer { src in
-        if ctxBuf.scalarType == .float16 {
-          Self.floatToHalf(src.baseAddress!, dst, src.count)
-        } else {
-          memcpy(dst, src.baseAddress!, src.count * MemoryLayout<Float>.size)
-        }
-      }
-    }
+    ctxBuf.writeFloats(contextFloats)
   }
 
   private func diffuseAsync() async throws {
@@ -515,26 +595,10 @@ public class CoreAIStableDiffusion: NSObject, @unchecked Sendable {
         sampleFloats[k] = latent[k]
         sampleFloats[count + k] = latent[k]
       }
-      sampleBuf.writeRaw { dst in
-        sampleFloats.withUnsafeBufferPointer { src in
-          if sampleBuf.scalarType == .float16 {
-            Self.floatToHalf(src.baseAddress!, dst, src.count)
-          } else {
-            memcpy(dst, src.baseAddress!, src.count * MemoryLayout<Float>.size)
-          }
-        }
-      }
+      sampleBuf.writeFloats(sampleFloats)
       timestepFloats[0] = Float(t)
       timestepFloats[1] = Float(t)
-      tsBuf.writeRaw { dst in
-        timestepFloats.withUnsafeBufferPointer { src in
-          if tsBuf.scalarType == .float16 {
-            Self.floatToHalf(src.baseAddress!, dst, src.count)
-          } else {
-            memcpy(dst, src.baseAddress!, src.count * MemoryLayout<Float>.size)
-          }
-        }
-      }
+      tsBuf.writeFloats(timestepFloats)
 
       try await unet.run()
       let eps = noiseOutBuf.readFloats()
@@ -549,15 +613,7 @@ public class CoreAIStableDiffusion: NSObject, @unchecked Sendable {
       throw CoreAIError.message("Missing expected Stable Diffusion VAE tensors")
     }
     let scaled = latent.map { $0 / Self.vaeScale }
-    zBuf.writeRaw { dst in
-      scaled.withUnsafeBufferPointer { src in
-        if zBuf.scalarType == .float16 {
-          Self.floatToHalf(src.baseAddress!, dst, src.count)
-        } else {
-          memcpy(dst, src.baseAddress!, src.count * MemoryLayout<Float>.size)
-        }
-      }
-    }
+    zBuf.writeFloats(scaled)
     try await vae.run()
     let values = imgBuf.readFloats()  // [1, 3, 512, 512]
     let size = Self.imageSize

@@ -373,11 +373,16 @@ mlperf_backend_ptr_t mlperf_backend_create(
 
 void mlperf_backend_delete(mlperf_backend_ptr_t backend_ptr) {
   if (!backend_ptr) return;
-  CoreAIBackendData* backend_data = (CoreAIBackendData*)backend_ptr;
-  backend_data->executor = nil;
-  backend_data->sdPipeline = nil;
-  backend_data->llmPipeline = nil;
-  delete backend_data;
+  @autoreleasepool {
+    CoreAIBackendData* backend_data = (CoreAIBackendData*)backend_ptr;
+    if (backend_data->llmPipeline) {
+      [backend_data->llmPipeline close];
+    }
+    backend_data->executor = nil;
+    backend_data->sdPipeline = nil;
+    backend_data->llmPipeline = nil;
+    delete backend_data;
+  }
   backendExists = false;
 }
 

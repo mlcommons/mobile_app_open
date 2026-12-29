@@ -17,6 +17,17 @@ import CoreAI
 import Darwin
 import Foundation
 import IOSurface
+#if os(iOS)
+  import os
+#endif
+
+private func llmAvailableMemoryMB() -> Int {
+  #if os(iOS)
+    return Int(os_proc_available_memory() / (1024 * 1024))
+  #else
+    return -1
+  #endif
+}
 
 private final class LlmAsyncResultBox<T>: @unchecked Sendable {
   var result: Result<T, Error>?
@@ -530,6 +541,18 @@ public class CoreAILlm: NSObject, @unchecked Sendable {
 
   private var currentTokens: [Int32] = []
   private var currentMaxNewTokens: Int = 0
+  private var hasLoggedFirstQueryMemory = false
+
+  public func close() {
+    autoreleasepool {
+      for chunk in chunks {
+        chunk.releaseModels()
+      }
+    }
+    #if os(iOS)
+      NSLog("CoreAILlm: close done (avail=%d MB)", llmAvailableMemoryMB())
+    #endif
+  }
 
   public init(
     directory: String,
@@ -566,9 +589,25 @@ public class CoreAILlm: NSObject, @unchecked Sendable {
 
     let dirURL = URL(fileURLWithPath: directory)
     let firstURL = dirURL.appendingPathComponent(names[0])
-    self.embedLut = try LlmEmbedLut(modelURL: firstURL)
+    let loadedEmbedLut = try LlmEmbedLut(modelURL: firstURL)
+    self.embedLut = loadedEmbedLut
+    #if os(iOS)
+      NSLog("CoreAILlm: init start (chunks=%d, lazy=%d, avail=%d MB)",
+            names.count, useLazy ? 1 : 0, llmAvailableMemoryMB())
+    #endif
 
     var loadedChunks: [LlmChunk] = []
+    var scratchBuffers: [String: LlmTensorBuffer] = [:]
+    func sharedScratch(name: String, descriptor: NDArrayDescriptor) throws -> LlmTensorBuffer {
+      let key =
+        "\(name)|\(descriptor.shape)|\(descriptor.scalarType)|\(descriptor.preferredStrides)|\(descriptor.minimumByteCount)"
+      if let existing = scratchBuffers[key] {
+        return existing
+      }
+      let buf = try LlmTensorBuffer(name: name, descriptor: descriptor)
+      scratchBuffers[key] = buf
+      return buf
+    }
     var preIdsBuf: LlmTensorBuffer? = nil
     var prePosBuf: LlmTensorBuffer? = nil
     var preMaskBuf: LlmTensorBuffer? = nil
@@ -588,109 +627,111 @@ public class CoreAILlm: NSObject, @unchecked Sendable {
       guard FileManager.default.fileExists(atPath: url.path) else {
         throw CoreAIError.message("Missing LLM model at \(url.path)")
       }
-      let (loadedModel, preFn, decFn) = try llmRunBlocking {
-        let m = try await loadLlmModelAsync(url: url, options: opts)
-        guard let pf = try m.loadFunction(named: "prefill") else {
-          throw CoreAIError.message("Function 'prefill' not found in \(name)")
-        }
-        guard let df = try m.loadFunction(named: "decode") else {
-          throw CoreAIError.message("Function 'decode' not found in \(name)")
-        }
-        return (m, pf, df)
-      }
-
-      let pDesc = preFn.descriptor
-      let dDesc = decFn.descriptor
-      let isFirst = (idx == 0)
-      let isLast = (idx + 1 == names.count)
-
-      func reqIn(_ desc: InferenceFunctionDescriptor, _ key: String) throws -> NDArrayDescriptor {
-        guard case .ndArray(let nd) = desc.inputDescriptor(of: key) else {
-          throw CoreAIError.message("Missing NDArray input '\(key)' in \(name)")
-        }
-        return nd
-      }
-      func reqOut(_ desc: InferenceFunctionDescriptor, _ key: String) throws -> NDArrayDescriptor {
-        guard case .ndArray(let nd) = desc.outputDescriptor(of: key) else {
-          throw CoreAIError.message("Missing NDArray output '\(key)' in \(name)")
-        }
-        return nd
-      }
-
-      if isFirst {
-        prePosBuf = try LlmTensorBuffer(
-          name: "position_ids", descriptor: reqIn(pDesc, "position_ids"))
-        preMaskBuf = try LlmTensorBuffer(
-          name: "causal_mask", descriptor: reqIn(pDesc, "causal_mask"))
-        decPosBuf = try LlmTensorBuffer(
-          name: "position_ids", descriptor: reqIn(dDesc, "position_ids"))
-        decMaskBuf = try LlmTensorBuffer(
-          name: "causal_mask", descriptor: reqIn(dDesc, "causal_mask"))
-        if case .ndArray(let pIdNd) = pDesc.inputDescriptor(of: "input_ids"),
-          case .ndArray(let dIdNd) = dDesc.inputDescriptor(of: "input_ids")
-        {
-          preIdsBuf = try LlmTensorBuffer(name: "input_ids", descriptor: pIdNd)
-          decIdsBuf = try LlmTensorBuffer(name: "input_ids", descriptor: dIdNd)
-        } else {
-          guard self.embedLut != nil else {
-            throw CoreAIError.message(
-              "Chunk 0 (\(name)) has no input_ids and no \(LlmEmbedLut.filename)")
+      let chunk = try autoreleasepool { () -> LlmChunk in
+        let (loadedModel, preFn, decFn) = try llmRunBlocking {
+          let m = try await loadLlmModelAsync(url: url, options: opts)
+          guard let pf = try m.loadFunction(named: "prefill") else {
+            throw CoreAIError.message("Function 'prefill' not found in \(name)")
           }
-          let pHiddenNd = try reqIn(pDesc, "hidden")
-          let dHiddenNd = try reqIn(dDesc, "hidden")
-          preHiddenBufs = [
-            try LlmTensorBuffer(name: "hidden", descriptor: pHiddenNd),
-            try LlmTensorBuffer(name: "hidden", descriptor: pHiddenNd),
-          ]
-          decHiddenBufs = [
-            try LlmTensorBuffer(name: "hidden", descriptor: dHiddenNd),
-            try LlmTensorBuffer(name: "hidden", descriptor: dHiddenNd),
-          ]
+          guard let df = try m.loadFunction(named: "decode") else {
+            throw CoreAIError.message("Function 'decode' not found in \(name)")
+          }
+          return (m, pf, df)
         }
-      }
 
-      if !isLast {
-        let outName = pDesc.outputNames.contains("hidden_out") ? "hidden_out" : "hidden"
-        hOutNames.append(outName)
-        if preHiddenBufs.isEmpty {
-          let pH = try reqOut(pDesc, outName)
-          let dH = try reqOut(dDesc, outName)
-          preHiddenBufs = [
-            try LlmTensorBuffer(name: "hidden", descriptor: pH),
-            try LlmTensorBuffer(name: "hidden", descriptor: pH),
-          ]
-          decHiddenBufs = [
-            try LlmTensorBuffer(name: "hidden", descriptor: dH),
-            try LlmTensorBuffer(name: "hidden", descriptor: dH),
-          ]
+        let pDesc = preFn.descriptor
+        let dDesc = decFn.descriptor
+        let isFirst = (idx == 0)
+        let isLast = (idx + 1 == names.count)
+
+        func reqIn(_ desc: InferenceFunctionDescriptor, _ key: String) throws -> NDArrayDescriptor {
+          guard case .ndArray(let nd) = desc.inputDescriptor(of: key) else {
+            throw CoreAIError.message("Missing NDArray input '\(key)' in \(name)")
+          }
+          return nd
         }
-      } else {
-        if case .ndArray(let lpmNd) = pDesc.inputDescriptor(of: "last_pos_mask") {
-          preLastPosMaskBuf = try LlmTensorBuffer(name: "last_pos_mask", descriptor: lpmNd)
-          foundLastPosMask = true
-        } else if case .ndArray(let lpNd) = pDesc.inputDescriptor(of: "last_pos") {
-          preLastPosBuf = try LlmTensorBuffer(name: "last_pos", descriptor: lpNd)
-          foundLastPosMask = false
+        func reqOut(_ desc: InferenceFunctionDescriptor, _ key: String) throws -> NDArrayDescriptor
+        {
+          guard case .ndArray(let nd) = desc.outputDescriptor(of: key) else {
+            throw CoreAIError.message("Missing NDArray output '\(key)' in \(name)")
+          }
+          return nd
+        }
+
+        if isFirst {
+          prePosBuf = try LlmTensorBuffer(
+            name: "position_ids", descriptor: reqIn(pDesc, "position_ids"))
+          preMaskBuf = try LlmTensorBuffer(
+            name: "causal_mask", descriptor: reqIn(pDesc, "causal_mask"))
+          decPosBuf = try LlmTensorBuffer(
+            name: "position_ids", descriptor: reqIn(dDesc, "position_ids"))
+          decMaskBuf = try LlmTensorBuffer(
+            name: "causal_mask", descriptor: reqIn(dDesc, "causal_mask"))
+          if case .ndArray(let pIdNd) = pDesc.inputDescriptor(of: "input_ids"),
+            case .ndArray(let dIdNd) = dDesc.inputDescriptor(of: "input_ids")
+          {
+            preIdsBuf = try LlmTensorBuffer(name: "input_ids", descriptor: pIdNd)
+            decIdsBuf = try LlmTensorBuffer(name: "input_ids", descriptor: dIdNd)
+          } else {
+            guard loadedEmbedLut != nil else {
+              throw CoreAIError.message(
+                "Chunk 0 (\(name)) has no input_ids and no \(LlmEmbedLut.filename)")
+            }
+            let pHiddenNd = try reqIn(pDesc, "hidden")
+            let dHiddenNd = try reqIn(dDesc, "hidden")
+            preHiddenBufs = [
+              try LlmTensorBuffer(name: "hidden", descriptor: pHiddenNd),
+              try LlmTensorBuffer(name: "hidden", descriptor: pHiddenNd),
+            ]
+            decHiddenBufs = [
+              try LlmTensorBuffer(name: "hidden", descriptor: dHiddenNd),
+              try LlmTensorBuffer(name: "hidden", descriptor: dHiddenNd),
+            ]
+          }
+        }
+
+        if !isLast {
+          let outName = pDesc.outputNames.contains("hidden_out") ? "hidden_out" : "hidden"
+          hOutNames.append(outName)
+          if preHiddenBufs.isEmpty {
+            let pH = try reqOut(pDesc, outName)
+            let dH = try reqOut(dDesc, outName)
+            preHiddenBufs = [
+              try LlmTensorBuffer(name: "hidden", descriptor: pH),
+              try LlmTensorBuffer(name: "hidden", descriptor: pH),
+            ]
+            decHiddenBufs = [
+              try LlmTensorBuffer(name: "hidden", descriptor: dH),
+              try LlmTensorBuffer(name: "hidden", descriptor: dH),
+            ]
+          }
         } else {
-          throw CoreAIError.message("Missing last_pos or last_pos_mask in \(name)")
+          if case .ndArray(let lpmNd) = pDesc.inputDescriptor(of: "last_pos_mask") {
+            preLastPosMaskBuf = try LlmTensorBuffer(name: "last_pos_mask", descriptor: lpmNd)
+            foundLastPosMask = true
+          } else if case .ndArray(let lpNd) = pDesc.inputDescriptor(of: "last_pos") {
+            preLastPosBuf = try LlmTensorBuffer(name: "last_pos", descriptor: lpNd)
+            foundLastPosMask = false
+          } else {
+            throw CoreAIError.message("Missing last_pos or last_pos_mask in \(name)")
+          }
+          logitsBuf = try LlmTensorBuffer(name: "logits", descriptor: reqOut(dDesc, "logits"))
         }
-        logitsBuf = try LlmTensorBuffer(name: "logits", descriptor: reqOut(dDesc, "logits"))
-      }
 
-      let kc = try LlmTensorBuffer(name: "keyCache", descriptor: reqIn(dDesc, "keyCache"))
-      let vc = try LlmTensorBuffer(name: "valueCache", descriptor: reqIn(dDesc, "valueCache"))
-      let pnk = try LlmTensorBuffer(name: "newKeys", descriptor: reqOut(pDesc, "newKeys"))
-      let pnv = try LlmTensorBuffer(name: "newValues", descriptor: reqOut(pDesc, "newValues"))
-      let dnk = try LlmTensorBuffer(name: "newKeys", descriptor: reqOut(dDesc, "newKeys"))
-      let dnv = try LlmTensorBuffer(name: "newValues", descriptor: reqOut(dDesc, "newValues"))
+        let kc = try LlmTensorBuffer(name: "keyCache", descriptor: reqIn(dDesc, "keyCache"))
+        let vc = try LlmTensorBuffer(name: "valueCache", descriptor: reqIn(dDesc, "valueCache"))
+        let pnk = try sharedScratch(name: "prefillNewKeys", descriptor: reqOut(pDesc, "newKeys"))
+        let pnv = try sharedScratch(
+          name: "prefillNewValues", descriptor: reqOut(pDesc, "newValues"))
+        let dnk = try sharedScratch(name: "decodeNewKeys", descriptor: reqOut(dDesc, "newKeys"))
+        let dnv = try sharedScratch(name: "decodeNewValues", descriptor: reqOut(dDesc, "newValues"))
 
-      loadedChunks.append(
-        LlmChunk(
+        return LlmChunk(
           url: url,
           name: name,
           model: loadedModel,
           prefillFn: useLazy ? nil : preFn,
-          decodeFn: decFn,
+          decodeFn: useLazy ? nil : decFn,
           keyCache: kc,
           valueCache: vc,
           prefillNewKeys: pnk,
@@ -698,8 +739,14 @@ public class CoreAILlm: NSObject, @unchecked Sendable {
           decodeNewKeys: dnk,
           decodeNewValues: dnv
         )
-      )
+      }
+      loadedChunks.append(chunk)
     }
+
+    #if os(iOS)
+      NSLog("CoreAILlm: init done (sharedScratch=%d, avail=%d MB)",
+            scratchBuffers.count, llmAvailableMemoryMB())
+    #endif
 
     guard let prePosBuf, let preMaskBuf, let decPosBuf, let decMaskBuf, let logitsBuf else {
       throw CoreAIError.message("Incomplete LLM tensor descriptors")
@@ -763,6 +810,12 @@ public class CoreAILlm: NSObject, @unchecked Sendable {
   }
 
   private func generateAsync(outBox: LlmOutputBox, cbBox: LlmCallbackBox) async throws -> Int {
+    #if os(iOS)
+      if !hasLoggedFirstQueryMemory {
+        hasLoggedFirstQueryMemory = true
+        NSLog("CoreAILlm: first query start (avail=%d MB)", llmAvailableMemoryMB())
+      }
+    #endif
     for chunk in chunks {
       chunk.keyCache.zeroFill()
       chunk.valueCache.zeroFill()
