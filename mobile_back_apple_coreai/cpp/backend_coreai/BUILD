@@ -52,6 +52,7 @@ objc_library(
 swift_library(
     name = "coreai_util",
     srcs = [
+        "coreai_llm.swift",
         "coreai_stable_diffusion.swift",
         "coreai_util.swift",
     ],

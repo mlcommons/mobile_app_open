@@ -2,7 +2,7 @@
 
 This folder contains:
 * [`tflite_to_coreai.py`](tflite_to_coreai.py): converts quantized `INT8`/`UINT8` `.tflite` models directly into Apple CoreAI `.aimodel` bundles using `coreai.authoring`. It does **not** depend on TensorFlow or `ai_edge_litert`; it parses the TFLite FlatBuffer directly with `tflite` and emits CoreAI MLIR.
-* [`mlpackage_to_coreai.py`](mlpackage_to_coreai.py): converts Core ML MLProgram (`.mlpackage`) models (such as Stable Diffusion 1.5's `text_encoder`, `unet_w8`, and `vae_decoder`) directly into `.aimodel` bundles via `coremltools` (`skip_model_load=True`) + `coreai.authoring`, preserving INT8 affine and LUT weight compression.
+* [`mlpackage_to_coreai.py`](mlpackage_to_coreai.py): converts Core ML MLProgram (`.mlpackage`) models (Stable Diffusion 1.5's `text_encoder`, `unet_w8`, and `vae_decoder`, and Llama 3.1 8B's 7-chunk `llama8b_lutm_c{0..6}_ane`) directly into `.aimodel` bundles via `coremltools` (`skip_model_load=True`) + `coreai.authoring`, preserving INT8 affine and sub-byte LUT (`ui2`/`ui4`/`ui6`/`ui8`) weight compression.
 
 ## Setup
 
@@ -207,6 +207,44 @@ xcrun devicectl device copy to \
   --domain-identifier <BUNDLE_ID> \
   --source "$SD_OUT" \
   --destination "Documents/coreai/stable_diffusion"
+```
+
+## Llama 3.1 8B (`.mlpackage → .aimodel`)
+
+[`mlpackage_to_coreai.py`](mlpackage_to_coreai.py) converts all 7 Core ML Llama 3.1 8B chunks (`prefill` + `decode` functions with shared weights) directly to `.aimodel` bundles (`~4.86 GiB` total).
+
+```shell
+LLM_SRC=/tmp/llama8b_mlpackages
+LLM_OUT=/tmp/coreai_models/llama8b
+mkdir -p "$LLM_SRC" "$LLM_OUT"
+
+for i in 0 1 2 3 4 5 6; do
+  name="llama8b_lutm_c${i}_ane"
+  curl -fL -o "$LLM_SRC/${name}.mlpackage.zip" \
+    "https://mobile.mlcommons-storage.org/app-resources/models/v6_1/apple/${name}.mlpackage.zip"
+  unzip -q -o "$LLM_SRC/${name}.mlpackage.zip" -d "$LLM_SRC"
+  python3 mobile_back_apple_coreai/models/mlpackage_to_coreai.py \
+    "$LLM_SRC/${name}.mlpackage" \
+    "$LLM_OUT/${name}.aimodel"
+done
+```
+
+### Key Llama 3.1 8B Lowering Details
+
+* **LSB-first sub-byte LUT packing (`_pack_subbyte_lsb`) & `DenseResourceElementsAttr`:** `ca.constant.constant` writes unpacked 1-byte/element buffers for sub-byte integers, causing wrong outputs and `MetalPerformanceShadersGraph_host` `ConstantOpLowering` `SIGSEGV`s past ~100 MB. Writing LSB-first bit-packed `DenseResourceElementsAttr` buffers fixes `ui4` and enables native `ui6` LUT weights.
+* **Cross-function weight deduplication:** Weight handles are deduplicated by `(kind, bits, shape, sha256)` so `decode` and `prefill` share each chunk's weights once.
+* **CPU-side embedding LUT offload (`cpu_embed_lut.bin`, default):** Large (`>=32k` vocab) palettized `embed_tokens` tables in chunk 0 (`[128256, 4096]`, 6-bit LUT) fail `ANECCompileOffline` inside the graph. By default, `mlpackage_to_coreai.py` writes `<c0.aimodel>/cpu_embed_lut.bin` (`CALUT001`, `377 MB`) and replaces `input_ids` with `hidden`. [`coreai_llm.swift`](../cpp/backend_coreai/coreai_llm.swift) reads `cpu_embed_lut.bin` via `mmap`. Pass `--in-graph-embeddings` to disable.
+* **`last_pos_mask` rewrite (default):** Chunk 6's `prefill` dynamic `last_pos` `gather` fails `ANECCompileOffline`. By default, `mlpackage_to_coreai.py` replaces `last_pos` with an `fp16` `[1, 1, 1, T]` `last_pos_mask` + `mul` + `reduce_sum(axis=3)`. Pass `--keep-last-pos-gather` to disable.
+
+To stage Llama 3.1 8B on iOS (plus the SentencePiece tokenizer if not downloaded automatically):
+
+```shell
+xcrun devicectl device copy to \
+  --device <DEVICE_UDID> \
+  --domain-type appDataContainer \
+  --domain-identifier <BUNDLE_ID> \
+  --source "$LLM_OUT" \
+  --destination "Documents/coreai/llama8b"
 ```
 
 ### iOS 27.3 ANE Memory Issue & Fix

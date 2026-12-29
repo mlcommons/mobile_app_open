@@ -251,3 +251,113 @@ benchmark_setting {
   }
   delegate_selected: "ANE"
 }
+
+benchmark_setting {
+  benchmark_id: "llm-8b"
+  framework: "Core AI"
+  custom_setting {
+    id: "pipeline"
+    value: "LLMPipeline"
+  }
+  custom_setting {
+    id: "model_filename"
+    value: "llama8b_lutm_c0_ane.aimodel,llama8b_lutm_c1_ane.aimodel,llama8b_lutm_c2_ane.aimodel,llama8b_lutm_c3_ane.aimodel,llama8b_lutm_c4_ane.aimodel,llama8b_lutm_c5_ane.aimodel,llama8b_lutm_c6_ane.aimodel"
+  }
+  custom_setting {
+    id: "tokenizer_filename"
+    value: "llama3_1b.spm.model"
+  }
+  delegate_choice: {
+    delegate_name: "ANE"
+    accelerator_name: "ane"
+    accelerator_desc: "Apple Neural Engine"
+    model_file: {
+      model_path: "local:///coreai/llama8b/llama8b_lutm_c0_ane.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+    model_file: {
+      model_path: "local:///coreai/llama8b/llama8b_lutm_c1_ane.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+    model_file: {
+      model_path: "local:///coreai/llama8b/llama8b_lutm_c2_ane.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+    model_file: {
+      model_path: "local:///coreai/llama8b/llama8b_lutm_c3_ane.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+    model_file: {
+      model_path: "local:///coreai/llama8b/llama8b_lutm_c4_ane.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+    model_file: {
+      model_path: "local:///coreai/llama8b/llama8b_lutm_c5_ane.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+    model_file: {
+      model_path: "local:///coreai/llama8b/llama8b_lutm_c6_ane.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+    model_file: {
+      model_path: "https://mobile.mlcommons-storage.org/app-resources/datasets/v6_0/llama3_1b.spm.model"
+      model_checksum: "2ad260fc18b965ce16006d76c9327082"
+    }
+  }
+  delegate_selected: "ANE"
+}
+
+benchmark_setting {
+  benchmark_id: "llm-8b-instruct"
+  framework: "Core AI"
+  custom_setting {
+    id: "pipeline"
+    value: "LLMPipeline"
+  }
+  custom_setting {
+    id: "model_filename"
+    value: "llama8b_lutm_c0_ane.aimodel,llama8b_lutm_c1_ane.aimodel,llama8b_lutm_c2_ane.aimodel,llama8b_lutm_c3_ane.aimodel,llama8b_lutm_c4_ane.aimodel,llama8b_lutm_c5_ane.aimodel,llama8b_lutm_c6_ane.aimodel"
+  }
+  custom_setting {
+    id: "tokenizer_filename"
+    value: "llama3_1b.spm.model"
+  }
+  delegate_choice: {
+    delegate_name: "ANE"
+    accelerator_name: "ane"
+    accelerator_desc: "Apple Neural Engine"
+    model_file: {
+      model_path: "local:///coreai/llama8b/llama8b_lutm_c0_ane.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+    model_file: {
+      model_path: "local:///coreai/llama8b/llama8b_lutm_c1_ane.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+    model_file: {
+      model_path: "local:///coreai/llama8b/llama8b_lutm_c2_ane.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+    model_file: {
+      model_path: "local:///coreai/llama8b/llama8b_lutm_c3_ane.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+    model_file: {
+      model_path: "local:///coreai/llama8b/llama8b_lutm_c4_ane.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+    model_file: {
+      model_path: "local:///coreai/llama8b/llama8b_lutm_c5_ane.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+    model_file: {
+      model_path: "local:///coreai/llama8b/llama8b_lutm_c6_ane.aimodel"
+      model_checksum: "00000000000000000000000000000000"
+    }
+    model_file: {
+      model_path: "https://mobile.mlcommons-storage.org/app-resources/datasets/v6_0/llama3_1b.spm.model"
+      model_checksum: "2ad260fc18b965ce16006d76c9327082"
+    }
+  }
+  delegate_selected: "ANE"
+}

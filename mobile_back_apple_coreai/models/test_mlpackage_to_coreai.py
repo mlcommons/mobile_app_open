@@ -92,6 +92,9 @@ def _install_stubs():
         ("float32", "f32"),
         ("float16", "f16"),
         ("int32", "i32"),
+        ("int16", "i16"),
+        ("uint16", "u16"),
+        ("int64", "i64"),
         ("int8", "i8"),
         ("uint8", "u8"),
         ("bool_", "bool"),
@@ -124,7 +127,7 @@ def _install_stubs():
         "broadcasting_add", "broadcasting_sub", "broadcasting_mul", "broadcasting_divide",
         "broadcasting_pow", "broadcasting_or", "broadcasting_greater", "broadcasting_equal",
         "broadcasting_where", "mul", "sqrt", "rsqrt", "sin", "cos", "silu", "gelu",
-        "sigmoid", "softmax", "reduce_mean", "argmax", "cast", "reshape", "transpose",
+        "sigmoid", "softmax", "reduce_mean", "reduce_sum", "argmax", "cast", "reshape", "transpose",
         "tile", "concat", "split", "slice_", "gather_nd", "gather_along_axis", "pad",
         "conv2d", "batch_matmul", "interpolate", "dequantize", "lut_to_dense",
     ):
@@ -239,6 +242,114 @@ class TestMlpackageToCoreAI(unittest.TestCase):
             interp = [args for name, args, _ in mc.ca._recorded if name == "interpolate"]
             self.assertEqual(len(interp), 1)
             self.assertEqual(interp[0][4], "nearest_neighbor")
+
+    def test_pack_subbyte_lsb_roundtrip(self):
+        rng = np.random.default_rng(7)
+        for bits in (2, 4, 6):
+            vals = rng.integers(0, 1 << bits, size=19, dtype=np.uint8)
+            packed = mc._pack_subbyte_lsb(vals, bits)
+            unpacked = []
+            if bits == 4:
+                for b in packed:
+                    unpacked.append(int(b & 0xF))
+                    unpacked.append(int((b >> 4) & 0xF))
+            elif bits == 2:
+                for b in packed:
+                    for sh in (0, 2, 4, 6):
+                        unpacked.append(int((b >> sh) & 0x3))
+            else:
+                for i in range(0, packed.size, 3):
+                    v = int(packed[i]) | (int(packed[i + 1]) << 8) | (int(packed[i + 2]) << 16)
+                    for sh in (0, 6, 12, 18):
+                        unpacked.append((v >> sh) & 0x3F)
+            np.testing.assert_array_equal(np.array(unpacked[:19], dtype=np.uint8), vals)
+
+    def test_offload_large_embed_lut_pass(self):
+        import struct
+
+        vocab, hidden, group, num_pal = 32000, 12, 16, 64
+        rng = np.random.default_rng(1)
+        idx = rng.integers(0, num_pal, size=(vocab, hidden), dtype=np.uint8)
+        lut = rng.standard_normal((vocab // group, 1, num_pal, 1)).astype(np.float16)
+
+        def make_fn(seq):
+            return {
+                "inputs": [("input_ids", [1, seq], "int32")],
+                "ops": [
+                    ("const", {"val": ("const", idx)}, [("emb_idx", [vocab, hidden], "uint8")]),
+                    ("const", {"val": ("const", lut)}, [("emb_lut", [vocab // group, 1, num_pal, 1], "fp16")]),
+                    ("constexpr_lut_to_dense", {"indices": ("var", "emb_idx"), "lut": ("var", "emb_lut")}, [("emb_w", [vocab, hidden], "fp16")]),
+                    ("const", {"val": ("const", np.array(0, dtype=np.int32))}, [("ax", [], "int32")]),
+                    ("gather", {"x": ("var", "emb_w"), "indices": ("var", "input_ids"), "axis": ("var", "ax")}, [("emb_out", [1, seq, hidden], "fp16")]),
+                    ("silu", {"x": ("var", "emb_out")}, [("y", [1, seq, hidden], "fp16")]),
+                ],
+                "outputs": ["y"],
+            }
+
+        ir = {"functions": OrderedDict([("decode", make_fn(1)), ("prefill", make_fn(4))])}
+        rewritten, pair = mc._offload_large_embed_lut_pass(ir)
+        self.assertIsNotNone(pair)
+        for fn in ("decode", "prefill"):
+            self.assertEqual(rewritten["functions"][fn]["inputs"][0][0], "hidden")
+            ops = [ot for ot, _, _ in rewritten["functions"][fn]["ops"]]
+            self.assertEqual(ops, ["silu"])
+
+        with tempfile.TemporaryDirectory() as td:
+            bin_p = Path(td) / "cpu_embed_lut.bin"
+            meta = mc._write_cpu_embed_lut_bin(bin_p, pair[0], pair[1])
+            raw = bin_p.read_bytes()
+            magic, v, h, g, bits, lut_off, lut_bytes, idx_off, row_bytes = struct.unpack(
+                "<8s8I", raw[:40]
+            )
+            self.assertEqual(magic, b"CALUT001")
+            self.assertEqual((v, h, g, bits), (vocab, hidden, group, 6))
+            self.assertEqual(row_bytes, 9)
+            self.assertEqual(meta["idx_offset"], idx_off)
+            lut_rt = np.frombuffer(raw[lut_off : lut_off + lut_bytes], dtype=np.float16).reshape(v // g, num_pal)
+            tok = 12345
+            row = np.frombuffer(raw[idx_off + tok * row_bytes : idx_off + (tok + 1) * row_bytes], dtype=np.uint8)
+            got = []
+            for i in range(0, row_bytes, 3):
+                val = int(row[i]) | (int(row[i + 1]) << 8) | (int(row[i + 2]) << 16)
+                for sh in (0, 6, 12, 18):
+                    got.append(lut_rt[tok // g, (val >> sh) & 0x3F])
+            expected = np.array([lut[tok // g, 0, idx[tok, c], 0] for c in range(hidden)], dtype=np.float16)
+            np.testing.assert_array_equal(np.array(got[:hidden], dtype=np.float16), expected)
+
+    def test_rewrite_last_pos_mask_pass(self):
+        ir = {
+            "functions": OrderedDict([
+                ("prefill", {
+                    "inputs": [
+                        ("hidden", [1, 4096, 1, 1024], "fp16"),
+                        ("last_pos", [1], "int32"),
+                    ],
+                    "ops": [
+                        ("const", {"val": ("const", np.array(0, dtype=np.int32))}, [("zero", [], "int32")]),
+                        ("cast", {"x": ("var", "last_pos"), "dtype": ("const", np.array("int16"))}, [("lp_i16", [1], "int16")]),
+                        ("greater_equal", {"x": ("var", "lp_i16"), "y": ("var", "zero")}, [("ge", [1], "bool")]),
+                        ("select", {"cond": ("var", "ge"), "a": ("var", "lp_i16"), "b": ("var", "zero")}, [("sel", [1], "int16")]),
+                        ("const", {"val": ("const", np.array(3, dtype=np.int32))}, [("ax", [], "int32")]),
+                        ("gather", {"x": ("var", "hidden"), "indices": ("var", "sel"), "axis": ("var", "ax")}, [("picked", [1, 4096, 1, 1], "fp16")]),
+                        ("silu", {"x": ("var", "picked")}, [("out", [1, 4096, 1, 1], "fp16")]),
+                    ],
+                    "outputs": ["out"],
+                })
+            ])
+        }
+        rewritten = mc._rewrite_last_pos_mask_pass(ir)
+        fd = rewritten["functions"]["prefill"]
+        self.assertEqual(fd["inputs"][1], ("last_pos_mask", [1, 1, 1, 1024], "fp16"))
+        ops = [ot for ot, _, _ in fd["ops"]]
+        self.assertEqual(ops, ["mul", "reduce_sum", "silu"])
+        if _USING_STUBS:
+            mc._ensure_coreai()
+            mc.ca._recorded.clear()
+            with tempfile.TemporaryDirectory() as td:
+                mc.build_coreai_from_ir(ir, Path(td) / "out.aimodel")
+            rec_ops = [name for name, _, _ in mc.ca._recorded]
+            self.assertIn("broadcasting_mul", rec_ops)
+            self.assertIn("reduce_sum", rec_ops)
 
 
 if __name__ == "__main__":

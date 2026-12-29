@@ -64,6 +64,11 @@ struct CoreAIBackendData {
   CoreAIStableDiffusion* sdPipeline{nil};
   int sdSeed = 0;
   std::vector<int32_t> sdInputIds;
+  bool isLlm = false;
+  CoreAILlm* llmPipeline{nil};
+  std::vector<int> llmPrompt;
+  std::vector<int> llmOutput;
+  int llmMaxTokens = 0;
 };
 
 constexpr int kSdSequenceLength = 77;
@@ -207,6 +212,36 @@ mlperf_backend_ptr_t mlperf_backend_create(
     return backend_data;
   }
 
+  if (pipeline == "LLMPipeline") {
+    backend_data->isLlm = true;
+    std::string modelName = mlperf::mobile::GetConfigValue(
+        configs, "model_filename", std::string(""));
+    if (modelName.empty()) {
+      LOG(ERROR) << "Missing LLM model_filename setting";
+      delete backend_data;
+      return nullptr;
+    }
+    NSError* llmError = nil;
+    CoreAILlm* llm = [[CoreAILlm alloc]
+        initWithDirectory:nsModelPath
+                modelName:[NSString stringWithUTF8String:modelName.c_str()]
+          acceleratorName:nsAccel
+                    error:&llmError];
+    if (!llm || llmError) {
+      LOG(ERROR) << "Cannot create CoreAILlm: "
+                 << (llmError ? llmError.localizedDescription.UTF8String
+                              : "unknown");
+      delete backend_data;
+      return nullptr;
+    }
+    backend_data->llmPipeline = llm;
+    NSString* accel = [llm getAccelerator];
+    backend_data->accelerator = accel ? accel.UTF8String : "CoreAI";
+    backendExists = true;
+    LOG(INFO) << "CoreAI LLM accelerator: " << backend_data->accelerator;
+    return backend_data;
+  }
+
   CoreAIExecutor* executor =
       [[CoreAIExecutor alloc] initWithModelPath:nsModelPath
                                       batchSize:batch_size
@@ -341,6 +376,7 @@ void mlperf_backend_delete(mlperf_backend_ptr_t backend_ptr) {
   CoreAIBackendData* backend_data = (CoreAIBackendData*)backend_ptr;
   backend_data->executor = nil;
   backend_data->sdPipeline = nil;
+  backend_data->llmPipeline = nil;
   delete backend_data;
   backendExists = false;
 }
@@ -348,8 +384,6 @@ void mlperf_backend_delete(mlperf_backend_ptr_t backend_ptr) {
 mlperf_status_t mlperf_backend_issue_query(mlperf_backend_ptr_t backend_ptr,
                                            ft_callback callback,
                                            void* context) {
-  (void)callback;
-  (void)context;
   CoreAIBackendData* backend_data = (CoreAIBackendData*)backend_ptr;
   if (backend_data->isStableDiffusion) {
     std::vector<float> noise = GetNormal(kSdLatentCount, backend_data->sdSeed);
@@ -359,6 +393,25 @@ mlperf_status_t mlperf_backend_issue_query(mlperf_backend_ptr_t backend_ptr,
       return MLPERF_SUCCESS;
     }
     return MLPERF_FAILURE;
+  }
+  if (backend_data->isLlm) {
+    static_assert(sizeof(int) == sizeof(int32_t),
+                  "CoreAILlm expects 32-bit int tokens");
+    backend_data->llmOutput.assign(std::max(backend_data->llmMaxTokens, 1), 0);
+    NSInteger produced = [backend_data->llmPipeline
+        generateWithPromptTokens:(const int32_t*)backend_data->llmPrompt.data()
+                     promptCount:backend_data->llmPrompt.size()
+                    maxNewTokens:backend_data->llmMaxTokens
+                          output:(int32_t*)backend_data->llmOutput.data()
+                    onFirstToken:^{
+                      if (callback) callback(context);
+                    }];
+    if (produced < 0) {
+      backend_data->llmOutput.clear();
+      return MLPERF_FAILURE;
+    }
+    backend_data->llmOutput.resize(produced);
+    return MLPERF_SUCCESS;
   }
   if (![backend_data->executor issueQueries]) return MLPERF_FAILURE;
   if (backend_data->ssd_nms_enabled) {
@@ -415,7 +468,8 @@ mlperf_status_t mlperf_backend_issue_query(mlperf_backend_ptr_t backend_ptr,
 
 mlperf_status_t mlperf_backend_flush_queries(mlperf_backend_ptr_t backend_ptr) {
   CoreAIBackendData* backend_data = (CoreAIBackendData*)backend_ptr;
-  if (backend_data->isStableDiffusion) return MLPERF_SUCCESS;
+  if (backend_data->isStableDiffusion || backend_data->isLlm)
+    return MLPERF_SUCCESS;
   if ([backend_data->executor flushQueries]) return MLPERF_SUCCESS;
   return MLPERF_FAILURE;
 }
@@ -423,6 +477,7 @@ mlperf_status_t mlperf_backend_flush_queries(mlperf_backend_ptr_t backend_ptr) {
 int32_t mlperf_backend_get_input_count(mlperf_backend_ptr_t backend_ptr) {
   CoreAIBackendData* backend_data = (CoreAIBackendData*)backend_ptr;
   if (backend_data->isStableDiffusion) return 1;
+  if (backend_data->isLlm) return 2;
   if (backend_data->cpu_embeddings_enabled) return 3;
   return [backend_data->executor getInputCount];
 }
@@ -434,6 +489,11 @@ mlperf_data_t mlperf_backend_get_input_type(mlperf_backend_ptr_t backend_ptr,
   if (backend_data->isStableDiffusion) {
     data.type = mlperf_data_t::Int32;
     data.size = kSdSequenceLength;
+    return data;
+  }
+  if (backend_data->isLlm) {
+    data.type = mlperf_data_t::Int32;
+    data.size = 0;
     return data;
   }
   if (backend_data->cpu_embeddings_enabled) {
@@ -461,6 +521,18 @@ mlperf_status_t mlperf_backend_set_input(mlperf_backend_ptr_t backend_ptr,
     std::memcpy(backend_data->sdInputIds.data(), data,
                 kSdSequenceLength * sizeof(int32_t));
     return MLPERF_SUCCESS;
+  }
+  if (backend_data->isLlm) {
+    backend_data->llmOutput.clear();
+    if (!data) return MLPERF_FAILURE;
+    if (i == 0) {
+      backend_data->llmPrompt = *reinterpret_cast<std::vector<int>*>(data);
+      return MLPERF_SUCCESS;
+    } else if (i == 1) {
+      backend_data->llmMaxTokens = *reinterpret_cast<int*>(data);
+      return MLPERF_SUCCESS;
+    }
+    return MLPERF_FAILURE;
   }
   if (backend_data->cpu_embeddings_enabled) {
     if (!data) return MLPERF_FAILURE;
@@ -509,7 +581,7 @@ mlperf_status_t mlperf_backend_set_input(mlperf_backend_ptr_t backend_ptr,
 
 int32_t mlperf_backend_get_output_count(mlperf_backend_ptr_t backend_ptr) {
   CoreAIBackendData* backend_data = (CoreAIBackendData*)backend_ptr;
-  if (backend_data->isStableDiffusion) return 1;
+  if (backend_data->isStableDiffusion || backend_data->isLlm) return 1;
   if (backend_data->ssd_nms_enabled) return 4;
   return [backend_data->executor getOutputCount];
 }
@@ -521,6 +593,11 @@ mlperf_data_t mlperf_backend_get_output_type(mlperf_backend_ptr_t backend_ptr,
   if (backend_data->isStableDiffusion) {
     data.type = mlperf_data_t::Float32;
     data.size = kSdOutputCount;
+    return data;
+  }
+  if (backend_data->isLlm) {
+    data.type = mlperf_data_t::Float32;
+    data.size = 0;
     return data;
   }
   if (backend_data->ssd_nms_enabled) {
@@ -556,6 +633,11 @@ mlperf_status_t mlperf_backend_get_output(mlperf_backend_ptr_t backend_ptr,
   if (backend_data->isStableDiffusion) {
     if (!data || i != 0) return MLPERF_FAILURE;
     *data = [backend_data->sdPipeline getOutputData];
+    return MLPERF_SUCCESS;
+  }
+  if (backend_data->isLlm) {
+    if (!data || i != 0) return MLPERF_FAILURE;
+    *data = &backend_data->llmOutput;
     return MLPERF_SUCCESS;
   }
   if (backend_data->ssd_nms_enabled) {
