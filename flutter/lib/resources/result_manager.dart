@@ -27,6 +27,7 @@ class ResultManager {
   ResultSort resultSort = ResultSort();
   final List<ExtendedResult> localResults = [];
   final List<ExtendedResult> remoteResults = [];
+  // The file of each entry in [localResults], at the same index.
   final List<File> _resultsFiles = [];
   late final Directory _resultsDir;
 
@@ -62,7 +63,7 @@ class ResultManager {
   Future<void> deleteResult(ExtendedResult result) async {
     final idx = localResults.indexOf(result);
     localResults.removeAt(idx);
-    await _resultsFiles[idx].delete();
+    await _resultsFiles.removeAt(idx).delete();
   }
 
   Future<void> saveResult(ExtendedResult result) async {
@@ -72,6 +73,7 @@ class ResultManager {
       result.meta.creationDate,
     );
     final resultFile = File('${_resultsDir.path}/${resultFileName.fileName}');
+    _resultsFiles.add(resultFile);
     await resultFile.writeAsString(jsonToStringIndented(result));
     final submissionFile = File('${_resultsDir.path}/$_submissionFileName');
     await submissionFile.writeAsString(jsonToStringIndented(result));
